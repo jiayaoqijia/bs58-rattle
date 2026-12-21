@@ -1,0 +1,327 @@
+// Copyright 2026 The bs58-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Text to bytes.
+
+use crate::digits;
+use crate::{Alphabet, Check, CHECKSUM_LEN};
+use sha256::SHA256;
+use std::fmt;
+
+/// Why a text can't be decoded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Error {
+    /// The output has no room for the bytes.
+    BufferTooSmall,
+    /// A character that isn't in the alphabet, and its place.
+    InvalidCharacter { character: char, index: usize },
+    /// A byte that isn't ASCII, and its place.
+    NonAsciiCharacter { index: usize },
+    /// The checksum at the end isn't that of the bytes before it. `checksum` is the one that was worked out,
+    /// and `expected_checksum` the one that the text had.
+    InvalidChecksum { checksum: [u8; 4], expected_checksum: [u8; 4] },
+    /// The first byte isn't the version that was asked for.
+    InvalidVersion { ver: u8, expected_ver: u8 },
+    /// The bytes are too few to end in a checksum.
+    NoChecksum,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Error::BufferTooSmall => {
+                write!(f, "buffer provided to decode base58 encoded string into was too small")
+            }
+            Error::InvalidCharacter { character, index } => {
+                write!(f, "provided string contained invalid character {:?} at byte {}", character, index)
+            }
+            Error::NonAsciiCharacter { index } => {
+                write!(f, "provided string contained non-ascii character starting at byte {}", index)
+            }
+            Error::InvalidChecksum { checksum, expected_checksum } => write!(
+                f,
+                "invalid checksum, calculated checksum: '{:?}', expected checksum: {:?}",
+                checksum, expected_checksum
+            ),
+            Error::InvalidVersion { ver, expected_ver } => write!(
+                f,
+                "invalid version, payload version: '{:?}', expected version: {:?}",
+                ver, expected_ver
+            ),
+            Error::NoChecksum => write!(f, "provided string is too small to contain a checksum"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Where bytes can be written. The Rust crate passes a closure to such a type, and here it gets the text.
+pub trait DecodeTarget {
+    /// What is true of the target if a text was decoded into it with this result.
+    ghost takes: {
+        Self → (alphabet : List ℕ) → types.Check → (text : List ℕ) → Result ℕ types.decode-Error → Type 0
+    };
+
+    /// Writes the bytes that `input` stands for, and says how many they are.
+    fn decode_with(self, input: &[u8], alpha: &Alphabet, check: Check) -> Result<usize, Error>
+        ensures { takes self alpha.now check input.now result };
+}
+
+/// A slice is written from its beginning.
+impl DecodeTarget for &mut [u8] {
+    ghost takes = { λ it alphabet check text result. specs.DecodedInto alphabet check text it.old it.new result };
+
+    #[inline]
+    fn decode_with(self, input: &[u8], alpha: &Alphabet, check: Check) -> Result<usize, Error> {
+        decode_into(input, self, alpha, check)
+    }
+}
+
+/// So is an array.
+impl<const N: usize> DecodeTarget for &mut [u8; N] {
+    ghost takes = { λ it alphabet check text result. specs.DecodedInto alphabet check text it.old it.new result };
+
+    #[inline]
+    fn decode_with(self, input: &[u8], alpha: &Alphabet, check: Check) -> Result<usize, Error> {
+        decode_into(input, self, alpha, check)
+    }
+}
+
+/// A `Vec` gets the bytes at its end. If there is an error, it stays as it was.
+impl DecodeTarget for &mut Vec<u8> {
+    ghost takes = { λ it alphabet check text result. specs.DecodedOnto alphabet check text it.old it.new result };
+
+    #[inline]
+    fn decode_with(self, input: &[u8], alpha: &Alphabet, check: Check) -> Result<usize, Error> {
+        append(input, self, alpha, check)
+    }
+}
+
+/// What to decode, and how.
+#[derive(Drop)]
+pub struct DecodeBuilder<'a, I: AsRef<[u8]> + Drop> {
+    pub(crate) input: I,
+    pub(crate) alpha: &'a Alphabet,
+    pub(crate) check: Check,
+}
+
+impl<'a, I: AsRef<[u8]> + Drop> DecodeBuilder<'a, I> {
+    /// The same as `bs58::decode`, with the alphabet.
+    #[inline]
+    pub fn new(input: I, alpha: &'a Alphabet) -> DecodeBuilder<'a, I>
+        ensures { (result.input ≡ input) × (result.alpha.now ≡ alpha.now) × (result.check ≡ types.Disabled) }
+    {
+        DecodeBuilder { input, alpha, check: Check::Disabled }
+    }
+
+    /// Another alphabet.
+    #[inline]
+    pub fn with_alphabet(self, alpha: &'a Alphabet) -> DecodeBuilder<'a, I>
+        ensures { (result.input ≡ self.input) × (result.alpha.now ≡ alpha.now) × (result.check ≡ self.check) }
+    {
+        DecodeBuilder { alpha, ..self }
+    }
+
+    /// Expects the checksum of Base58Check at the end, and the version in front if there is one. The checksum
+    /// isn't part of the result, but the version is.
+    #[inline]
+    pub fn with_check(self, expected_ver: Option<u8>) -> DecodeBuilder<'a, I>
+        ensures {
+            (result.input ≡ self.input) × (result.alpha.now ≡ self.alpha.now)
+            × (result.check ≡ types.Enabled expected_ver)
+        }
+    {
+        DecodeBuilder { check: Check::Enabled(expected_ver), ..self }
+    }
+
+    /// The same with the checksum of CB58.
+    #[inline]
+    pub fn as_cb58(self, expected_ver: Option<u8>) -> DecodeBuilder<'a, I>
+        ensures {
+            (result.input ≡ self.input) × (result.alpha.now ≡ self.alpha.now)
+            × (result.check ≡ types.CB58 expected_ver)
+        }
+    {
+        DecodeBuilder { check: Check::CB58(expected_ver), ..self }
+    }
+
+    /// The bytes as a new `Vec`.
+    #[inline]
+    pub fn into_vec(self) -> Result<Vec<u8>, Error>
+        ensures {
+            (text : List ℕ) × I-AsSlice.as_ref_gives self.input text
+            × (result ≡ specs.then_unchecked self.check (specs.read self.alpha.now text))
+        }
+    {
+        let DecodeBuilder { input, alpha, check } = self;
+        to_vec(input.as_ref(), alpha, check)
+    }
+
+    /// Writes the bytes to `output`, and says how many they are. A `Vec` gets them at its end, and a slice or an
+    /// array at its beginning, if it has room for all of them and their checksum.
+    #[inline]
+    pub fn onto<T: DecodeTarget>(self, output: T) -> Result<usize, Error>
+        ensures {
+            (text : List ℕ) × I-AsSlice.as_ref_gives self.input text
+            × T-DecodeTarget.takes output self.alpha.now self.check text result
+        }
+    {
+        let DecodeBuilder { input, alpha, check } = self;
+        output.decode_with(input.as_ref(), alpha, check)
+    }
+}
+
+fn to_vec(input: &[u8], alpha: &Alphabet, check: Check) -> Result<Vec<u8>, Error>
+    ensures { result ≡ specs.then_unchecked check (specs.read alpha.now input.now) }
+{
+    let mut output = Vec::new();
+    match append(input, &mut output, alpha, check) {
+        Ok(_) => Ok(output),
+        Err(error) => Err(error),
+    }
+}
+
+/// Adds the bytes at the end of a `Vec`, which an error leaves as it was.
+fn append(input: &[u8], output: &mut Vec<u8>, alpha: &Alphabet, check: Check) -> Result<usize, Error>
+    ensures { specs.DecodedOnto alpha.now check input.now output.old output.new result }
+{
+    let original = output.len();
+    // A digit is less than 58, so no text is shorter than its bytes.
+    alpha.characters();
+    output.extend_with_copies(0, input.len());
+    let result = decode_into(input, output.as_mut_slice().split_at_mut(original).1, alpha, check);
+    let len = match result {
+        Ok(len) => len,
+        Err(_) => 0,
+    };
+    output.truncate(original + len);
+    result
+}
+
+/// Writes the bytes to the beginning of a slice, and then looks at their checksum.
+fn decode_into(input: &[u8], output: &mut [u8], alpha: &Alphabet, check: Check) -> Result<usize, Error>
+    ensures { specs.DecodedInto alpha.now check input.now output.old output.new result }
+{
+    let end = match read_into(input, output, alpha) {
+        Ok(end) => end,
+        Err(error) => return Err(error),
+    };
+    verify(output.split_at_mut(end).0, check)
+}
+
+/// How many of the bytes are left without their checksum, if it is right.
+fn verify(bytes: &[u8], check: Check) -> Result<usize, Error>
+    ensures { specs.Counted (specs.unchecked check bytes.now) result }
+{
+    let wanted = match check {
+        Check::Disabled => return Ok(bytes.len()),
+        Check::Enabled(version) => version,
+        Check::CB58(version) => version,
+    };
+    if bytes.len() < CHECKSUM_LEN {
+        return Err(Error::NoChecksum);
+    }
+    let len = bytes.len() - CHECKSUM_LEN;
+    let (front, back) = bytes.split_at(len);
+    let checksum = checksum_of(front, check);
+    let expected_checksum = [back[0], back[1], back[2], back[3]];
+    if checksum[0] != back[0] || checksum[1] != back[1] || checksum[2] != back[2] || checksum[3] != back[3] {
+        return Err(Error::InvalidChecksum { checksum, expected_checksum });
+    }
+    if let Some(expected_ver) = wanted {
+        if bytes[0] != expected_ver {
+            return Err(Error::InvalidVersion { ver: bytes[0], expected_ver });
+        }
+    }
+    Ok(len)
+}
+
+/// The checksum of a check that isn't disabled.
+pub(crate) fn checksum_of(bytes: &[u8], check: Check) -> [u8; 4]
+    requires { check ≢ types.Disabled }
+    ensures { result ≡ specs.checksum check bytes.now }
+{
+    if let Check::CB58(_) = check {
+        let hash = SHA256(bytes);
+        [hash[28], hash[29], hash[30], hash[31]]
+    } else {
+        let hash = SHA256(&SHA256(bytes));
+        [hash[0], hash[1], hash[2], hash[3]]
+    }
+}
+
+/// Writes the bytes to the beginning of a slice, without a check.
+pub(crate) fn read_into(input: &[u8], output: &mut [u8], alpha: &Alphabet) -> Result<usize, Error>
+    ensures {
+        elim (specs.read_into alpha.now (length output.old) input.now) [
+          | Ok bytes ↦ (result ≡ Ok (length bytes)) × specs.Overwritten bytes output.old output.new
+          | Err error ↦ result ≡ Err error
+        ]
+    }
+{
+    let index = match byte_digits(input, output, alpha) {
+        Ok(index) => index,
+        Err(error) => return Err(error),
+    };
+    let end = match digits::push_zeros(output, index, digits::leading(input, alpha.encode[0])) {
+        Some(end) => end,
+        None => return Err(Error::BufferTooSmall),
+    };
+    output.split_at_mut(end).0.reverse();
+    Ok(end)
+}
+
+/// Writes the bytes of the number that the text is, the lowest first.
+fn byte_digits(input: &[u8], output: &mut [u8], alpha: &Alphabet) -> Result<usize, Error>
+    ensures { specs.ReadDigits alpha.now input.now output.old output.new result }
+{
+    let mut index = 0;
+    let mut i = 0;
+    'groups: while i < input.len() {
+        // Up to nine characters go in at once.
+        let (digit, from, end) = gather(input, i, alpha);
+        match digits::push::<256>(output, index, digit, from) {
+            Some(next) => index = next,
+            None => return Err(Error::BufferTooSmall),
+        }
+        if end == i {
+            let c = input[i];
+            return Err(if c > 127 {
+                Error::NonAsciiCharacter { index: i }
+            } else {
+                Error::InvalidCharacter { character: c as char, index: i }
+            });
+        }
+        i = end;
+    }
+    Ok(index)
+}
+
+/// 58 to the power of 8.
+const SCALE: usize = 128_063_081_718_016;
+
+/// Reads up to nine characters from `start` on, and stops before one that isn't in the alphabet. The result is
+/// their number, 58 to the power of how many they are, and where they end.
+#[inline(always)]
+fn gather(input: &[u8], start: usize, alpha: &Alphabet) -> (usize, usize, usize)
+    requires { start < length input.now }
+    ensures { specs.Gathered alpha.now input.now start result.0 result.1 result.2 }
+{
+    let mut digit = 0;
+    let mut from = 1;
+    let mut i = start;
+    'characters: while i < input.len() && from <= SCALE {
+        let c = input[i];
+        if c > 127 {
+            break;
+        }
+        let value = alpha.decode[c as usize];
+        if value == 0xFF {
+            break;
+        }
+        digit = digit * 58 + value as usize;
+        from *= 58;
+        i += 1;
+    }
+    (digit, from, i)
+}

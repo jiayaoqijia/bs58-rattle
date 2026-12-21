@@ -1,0 +1,74 @@
+// Copyright 2026 The bs58-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A number as digits in a buffer, the lowest first, and how more digits of another base go in.
+
+/// The number that `output` holds in its first `index` digits of base `TO` is multiplied by `from`, and
+/// `digit` is added. The result says how many digits the number has now. It is `None` if `output` hasn't
+/// room for them.
+#[inline(always)]
+pub(crate) fn push<const TO: usize>(output: &mut [u8], index: usize, digit: usize, from: usize) -> Option<usize>
+    requires bases { (2 ≤ TO) × (TO ≤ 256) × (digit < from) × (from * TO ≤ 2 ^ 63) }
+    requires held { (index ≤ length output.old) × specs.IsLowest TO (take index output.old) }
+    ensures { specs.Holds TO (specs.low TO (take index output.old) * from + digit) output.old output.new result }
+{
+    let mut carry = digit;
+    let mut i = 0;
+    'scale: while i < index {
+        carry += output[i] as usize * from;
+        output[i] = (carry % TO) as u8;
+        carry /= TO;
+        i += 1;
+    }
+    let mut next = index;
+    'grow: while carry > 0 {
+        if next == output.len() {
+            return None;
+        }
+        output[next] = (carry % TO) as u8;
+        next += 1;
+        carry /= TO;
+    }
+    Some(next)
+}
+
+/// Writes `count` zeros to `output` from `index` on, if it has room for them. The result says where they end.
+#[inline]
+pub(crate) fn push_zeros(output: &mut [u8], index: usize, count: usize) -> Option<usize>
+    requires { index ≤ length output.old }
+    ensures {
+        elim result [
+          | Some end ↦
+            (end ≡ index + count) × (end ≤ length output.old)
+            × (output.new ≡ (take index output.old ++ specs.zeros count) ++ drop end output.old)
+          | None ↦ length output.old < index + count
+        ]
+    }
+{
+    if output.len() - index < count {
+        return None;
+    }
+    let end = index + count;
+    let mut i = index;
+    'fill: while i < end {
+        output[i] = 0;
+        i += 1;
+    }
+    Some(end)
+}
+
+/// How many of `x` stand at the front of `items`.
+#[inline]
+pub(crate) fn leading(items: &[u8], x: u8) -> usize
+    ensures { result ≡ specs.leading x items.now }
+    ensures bound { result ≤ length items.now }
+{
+    let mut i = 0;
+    'count: while i < items.len() {
+        if items[i] != x {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}

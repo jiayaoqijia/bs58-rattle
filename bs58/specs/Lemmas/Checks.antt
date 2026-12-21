@@ -1,0 +1,241 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Checksums: what is put behind the bytes is what comes off again.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.bs58.specs.Base58 use checked, checksum, same, stripped, unchecked, version, versioned
+from Rattle.bs58.types use CB58, Check, Disabled, Enabled, decode-Error
+from Rattle.sha256.specs.Fips use bytes_of, compress, digest, hash, iv256, round, rounds, schedule, sha256, sums
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, ltb
+from native.List use
+    drop, drop_left, get_elem?, get_or, length, length-append, length-drop, length-take_of_le, take, take_left,
+    take_of_length-le
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A hash has 32 bytes
+
+bytes_of-length : (words : List ℕ) → length (bytes_of words) ≡ 4 * length words
+unfolding bytes_of
+bytes_of-length [] = refl
+bytes_of-length (w ∷ words) = omega only (bytes_of-length words)
+
+sums-length : (xs ys : List ℕ) → length xs ≡ length ys → length (sums xs ys) ≡ length ys
+unfolding sums
+sums-length [] [] _ = refl
+sums-length [] (y ∷ ys) is = absurd (omega only (is))
+sums-length (x ∷ xs) [] is = absurd (omega only (is))
+sums-length (x ∷ xs) (y ∷ ys) is = omega only (sums-length xs ys (omega only (is)))
+
+round-length : (state : List ℕ) (k w : ℕ) → length state ≡ 8 → length (round state k w) ≡ 8
+unfolding round
+round-length (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ []) k w _ = refl
+round-length [] k w is = absurd (omega only (is))
+round-length (a ∷ []) k w is = absurd (omega only (is))
+round-length (a ∷ b ∷ []) k w is = absurd (omega only (is))
+round-length (a ∷ b ∷ c ∷ []) k w is = absurd (omega only (is))
+round-length (a ∷ b ∷ c ∷ d ∷ []) k w is = absurd (omega only (is))
+round-length (a ∷ b ∷ c ∷ d ∷ e ∷ []) k w is = absurd (omega only (is))
+round-length (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) k w is = absurd (omega only (is))
+round-length (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ []) k w is = absurd (omega only (is))
+round-length (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ i ∷ more) k w is = absurd (omega only (is))
+
+rounds-length : (t : ℕ) (w start : List ℕ) → length start ≡ 8 → length (rounds t w start) ≡ 8
+unfolding rounds
+rounds-length zero w start is = is
+rounds-length (suc t) w start is = round-length (rounds t w start) _ _ (rounds-length t w start is)
+
+compress-length : (state m : List ℕ) → length state ≡ 8 → length (compress state m) ≡ 8
+unfolding compress
+compress-length state m is =
+    sums-length (rounds 64 (schedule 64 m) state) state (rounds-length 64 (schedule 64 m) state is ∙ sym is) ∙ is
+
+hash-length : (iv bytes : List ℕ) (n : ℕ) → length iv ≡ 8 → length (hash iv bytes n) ≡ 8
+unfolding hash
+hash-length iv bytes zero is = is
+hash-length iv bytes (suc n) is = compress-length (hash iv bytes n) _ (hash-length iv bytes n is)
+
+iv-length : length iv256 ≡ 8
+unfolding iv256
+iv-length = refl
+
+pub sha256-length : (message : List ℕ) → length (sha256 message) ≡ 32
+unfolding digest
+sha256-length message = bytes_of-length _ ∙ ap (λ k. 4 * k) (hash-length iv256 _ _ iv-length)
+
+-- ---- A checksum has 4
+
+-- The check is one that has a checksum, and this version.
+abbrev pub Checks : (check : Check) (wanted : Option ℕ) → Type 0
+Checks check wanted = (check ≡ Enabled wanted) ⊎ (check ≡ CB58 wanted)
+
+pub checksum-length : (check : Check) (wanted : Option ℕ) (bytes : List ℕ) → Checks check wanted
+    → length (checksum check bytes) ≡ 4
+checksum-length check wanted bytes (inl is) =
+    ap (λ k. length (checksum k bytes)) is
+      ∙ length-take_of_le 4 (sha256 (sha256 bytes)) (omega only (sha256-length (sha256 bytes)))
+checksum-length check wanted bytes (inr is) =
+    ap (λ k. length (checksum k bytes)) is ∙ length-drop 28 (sha256 bytes) ∙ omega only (sha256-length bytes)
+
+pub check-version : (check : Check) (wanted : Option ℕ) → Checks check wanted → version check ≡ wanted
+check-version check wanted (inl is) = ap version is
+check-version check wanted (inr is) = ap version is
+
+pub check-strips : (check : Check) (wanted : Option ℕ) (bytes : List ℕ) → Checks check wanted
+    → unchecked check bytes ≡ stripped check bytes
+check-strips check wanted bytes (inl is) =
+    ap (λ k. unchecked k bytes) is ∙ sym (ap (λ k. stripped k bytes) is)
+check-strips check wanted bytes (inr is) =
+    ap (λ k. unchecked k bytes) is ∙ sym (ap (λ k. stripped k bytes) is)
+
+-- ---- Taking it off
+
+pub same-refl : (xs : List ℕ) → same xs xs ≡ true
+same-refl [] = refl
+same-refl (x ∷ xs) = grind only (same-refl xs)
+
+pub strip-short : (check : Check) (bytes : List ℕ) → length bytes < 4
+    → stripped check bytes ≡ Err decode-Error.NoChecksum
+strip-short check bytes short = grind only (short)
+
+abbrev front : List ℕ → List ℕ
+front bytes = take (length bytes - 4) bytes
+
+abbrev back : List ℕ → List ℕ
+back bytes = drop (length bytes - 4) bytes
+
+pub strip-wrong : (check : Check) (bytes : List ℕ) → 4 ≤ length bytes
+    → same (checksum check (take (length bytes - 4) bytes)) (drop (length bytes - 4) bytes) ≡ false
+    → stripped check bytes
+      ≡ Err
+        (decode-Error.InvalidChecksum (checksum check (take (length bytes - 4) bytes))
+          (drop (length bytes - 4) bytes))
+strip-wrong check bytes long other = grind only (long, other)
+
+pub strip-version : (check : Check) (bytes : List ℕ) (wanted : ℕ) → 4 ≤ length bytes
+    → same (checksum check (take (length bytes - 4) bytes)) (drop (length bytes - 4) bytes) ≡ true
+    → version check ≡ some wanted
+    → get_or bytes 0 0 ≢ wanted
+    → stripped check bytes ≡ Err (decode-Error.InvalidVersion (get_or bytes 0 0) wanted)
+strip-version check bytes wanted long right is other = grind only (long, right, is, other)
+
+pub strip-right : (check : Check) (bytes : List ℕ) (wanted : ℕ) → 4 ≤ length bytes
+    → same (checksum check (take (length bytes - 4) bytes)) (drop (length bytes - 4) bytes) ≡ true
+    → version check ≡ some wanted
+    → get_or bytes 0 0 ≡ wanted
+    → stripped check bytes ≡ Ok (take (length bytes - 4) bytes)
+strip-right check bytes wanted long right is there = grind only (long, right, is, there)
+
+pub strip-any : (check : Check) (bytes : List ℕ) → 4 ≤ length bytes
+    → same (checksum check (take (length bytes - 4) bytes)) (drop (length bytes - 4) bytes) ≡ true
+    → version check ≡ none
+    → stripped check bytes ≡ Ok (take (length bytes - 4) bytes)
+strip-any check bytes long right is = grind only (long, right, is)
+
+version-or : (found : Option ℕ) → ((wanted : ℕ) × (found ≡ some wanted)) ⊎ (found ≡ none)
+version-or none = inr refl
+version-or (some wanted) = inl (wanted, refl)
+
+pub strip-checked : (check : Check) (wanted : Option ℕ) (bytes : List ℕ) → Checks check wanted
+    → unchecked check (checked check bytes) ≡ Ok (versioned (version check) bytes)
+strip-checked check wanted bytes is =
+    let inner = versioned (version check) bytes in
+    let whole = checked check bytes in
+    let four : length (checksum check inner) ≡ 4 = checksum-length check wanted inner is in
+    let size : length whole ≡ length inner + 4 = length-append inner (checksum check inner) ∙ omega only (four) in
+    let less : length whole - 4 ≡ length inner = omega only (size) in
+    let one : take (length whole - 4) whole ≡ inner =
+      ap (λ k. take k whole) less ∙ take_left inner (checksum check inner) in
+    let two : drop (length whole - 4) whole ≡ checksum check inner =
+      ap (λ k. drop k whole) less ∙ drop_left inner (checksum check inner) in
+    let long : 4 ≤ length whole = omega only (size) in
+    let right : same (checksum check (take (length whole - 4) whole)) (drop (length whole - 4) whole) ≡ true =
+      ap (λ k. same (checksum check k) (drop (length whole - 4) whole)) one
+        ∙ ap (same (checksum check inner)) two ∙ same-refl (checksum check inner) in
+    check-strips check wanted whole is
+      ∙ elim (version-or (version check)) [
+        | inl it ↦
+          let first : get_or whole 0 0 ≡ it.0 =
+            ap (λ v. get_or (versioned v bytes ++ checksum check (versioned v bytes)) 0 0) it.1 in
+          strip-right check whole it.0 long right it.1 first ∙ ap Ok one
+        | inr nothing ↦ strip-any check whole long right nothing ∙ ap Ok one
+      ]
+
+pub plain-checked : (bytes : List ℕ) → checked Disabled bytes ≡ bytes
+plain-checked bytes = append-nil bytes
+
+pub check-kinds : (check : Check) → ((wanted : Option ℕ) × Checks check wanted) ⊎ (check ≡ Disabled)
+check-kinds Disabled = inr refl
+check-kinds (Enabled wanted) = inl (wanted, inl refl)
+check-kinds (CB58 wanted) = inl (wanted, inr refl)
+
+pub unchecked-checked : (check : Check) (bytes : List ℕ)
+    → unchecked check (checked check bytes) ≡ Ok (versioned (version check) bytes)
+unchecked-checked check bytes =
+    elim (check-kinds check) [
+      | inl it ↦ strip-checked check it.0 bytes it.1
+      | inr is ↦
+        subst (λ k. unchecked k (checked k bytes) ≡ Ok (versioned (version k) bytes)) (sym is)
+          (ap Ok (plain-checked bytes))
+    ]
+
+abbrev Outcome : Type 0
+Outcome = Result (List ℕ) decode-Error
+
+ok-inj : {a b : List ℕ} → ◌≡◌ {A = Outcome} (Ok a) (Ok b) → a ≡ b
+ok-inj is = grind only (is)
+
+ok-err : {a : List ℕ} {e : decode-Error} {A : Type 0} → ◌≡◌ {A = Outcome} (Err e) (Ok a) → A
+ok-err is = absurd (grind only (is))
+
+-- What is left is the front of the bytes.
+pub unchecked-front : (check : Check) (bytes left : List ℕ) → unchecked check bytes ≡ Ok left
+    → (length left ≤ length bytes) × (left ≡ take (length left) bytes)
+unchecked-front check bytes left is =
+    elim (check-kinds check) [
+      | inr plain ↦
+        let same-bytes : bytes ≡ left = ok-inj (sym (ap (λ k. unchecked k bytes) plain) ∙ is) in
+        subst (λ xs. (length xs ≤ length bytes) × (xs ≡ take (length xs) bytes)) same-bytes
+          (omega, sym (take_of_length-le bytes omega))
+      | inl it ↦
+        let there : stripped check bytes ≡ Ok left = sym (check-strips check it.0 bytes it.1) ∙ is in
+        let part : take (length bytes - 4) bytes ≡ left = strip-ok check bytes left there in
+        let size : length (take (length bytes - 4) bytes) ≡ length bytes - 4 =
+          length-take_of_le (length bytes - 4) bytes omega in
+        subst (λ xs. (length xs ≤ length bytes) × (xs ≡ take (length xs) bytes)) part
+          (omega only (size), sym (ap (λ k. take k bytes) size))
+    ]
+  where
+    strip-ok : (check : Check) (bytes left : List ℕ) → stripped check bytes ≡ Ok left
+        → take (length bytes - 4) bytes ≡ left
+    strip-ok check bytes left is = grind only (is)
+
+-- ---- Four elements
+
+pub four : (xs : List ℕ) (a b c d : ℕ) → length xs ≡ 4 → get_elem? xs 0 ≡ some a → get_elem? xs 1 ≡ some b
+    → get_elem? xs 2 ≡ some c
+    → get_elem? xs 3 ≡ some d
+    → xs ≡ [ a, b, c, d ]
+four (x ∷ y ∷ z ∷ w ∷ []) a b c d _ one two three last = grind only (one, two, three, last)
+four [] a b c d size _ _ _ _ = absurd (omega only (size))
+four (x ∷ []) a b c d size _ _ _ _ = absurd (omega only (size))
+four (x ∷ y ∷ []) a b c d size _ _ _ _ = absurd (omega only (size))
+four (x ∷ y ∷ z ∷ []) a b c d size _ _ _ _ = absurd (omega only (size))
+four (x ∷ y ∷ z ∷ w ∷ v ∷ more) a b c d size _ _ _ _ = absurd (omega only (size))
+
+pub same-four : (a b c d x y z w : ℕ) → a ≡ x → b ≡ y → c ≡ z → d ≡ w
+    → same [ a, b, c, d ] [ x, y, z, w ] ≡ true
+same-four a b c d x y z w one two three last = grind only (one, two, three, last)
+
+pub same-not : (a b c d x y z w : ℕ)
+    → ((a ≢ x) ⊎ (b ≢ y)) ⊎ ((c ≢ z) ⊎ (d ≢ w))
+    → same [ a, b, c, d ] [ x, y, z, w ] ≡ false
+same-not a b c d x y z w (inl (inl other)) = grind only (other)
+same-not a b c d x y z w (inl (inr other)) = grind only (other)
+same-not a b c d x y z w (inr (inl other)) = grind only (other)
+same-not a b c d x y z w (inr (inr other)) = grind only (other)

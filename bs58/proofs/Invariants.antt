@@ -1,0 +1,104 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌, ℕ
+from Rattle.bs58.specs use Carried, GoodTo, Holds, code, fault, leading, low, number, read_to, symbols, zeros
+use Rattle.bs58.crate.given {𝓁} as asked_for
+from native.List use drop, get_or, length, take
+from std.List use [], ◌++◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub digits-push : (g : _) → asked_for.digits-push-given g
+digits-push g = record {
+  scale = λ now.
+    (now.i ≤ now.index) × (now.carry < now.from)
+    × Carried g.TO (low g.TO (take now.i now.args.output.old) * now.from + now.digit) now.output.old now.i now.carry
+    × (drop now.i now.output.old ≡ drop now.i now.args.output.old);
+  scale-measure = λ now. now.index - now.i;
+  grow = λ now.
+    (now.next ≤ length now.args.output.old)
+    × Carried g.TO (low g.TO (take now.index now.args.output.old) * now.from + now.digit) now.output.old now.next
+        now.carry
+    × (drop now.next now.output.old ≡ drop now.next now.args.output.old)
+    × (0 < now.next
+        → g.TO ^ (now.next - 1) ≤ low g.TO (take now.index now.args.output.old) * now.from + now.digit);
+  grow-measure = λ now. now.carry;
+}
+
+abbrev pub digits-push_zeros : asked_for.digits-push_zeros-given
+digits-push_zeros = record {
+  fill = λ now.
+    (now.index ≤ now.i) × (now.i ≤ now.end) × (now.end ≤ length now.args.output.old)
+    × (now.output.old
+      ≡ (take now.index now.args.output.old ++ zeros (now.i - now.index)) ++ drop now.i now.args.output.old);
+  fill-measure = λ now. now.end - now.i;
+}
+
+abbrev pub digits-leading : asked_for.digits-leading-given
+digits-leading = record {
+  count = λ now.
+    (now.i ≤ length now.items.now)
+    × (leading now.x now.items.now ≡ now.i + leading now.x (drop now.i now.items.now));
+  count-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub alphabet-impl-Alphabet-new : asked_for.alphabet-impl-Alphabet-new-given
+alphabet-impl-Alphabet-new = record {
+  loop-i = λ now.
+    (now.i ≤ 58) × (length now.encode ≡ 58) × (length now.decode ≡ 128)
+    × (take now.i now.encode ≡ take now.i now.base.now)
+    × ((c : ℕ) → c < 128 → get_or now.decode c 0 ≡ code (take now.i now.base.now) c)
+    × (fault [] now.base.now ≡ fault (take now.i now.base.now) (drop now.i now.base.now));
+  loop-i-measure = λ now. 58 - now.i;
+}
+
+abbrev pub encode-translate : asked_for.encode-translate-given
+encode-translate = record {
+  digits = λ now.
+    (now.i ≤ length now.args.text.old)
+    × (now.text.old ≡ symbols now.alpha.now (take now.i now.args.text.old) ++ drop now.i now.args.text.old);
+  digits-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub encode-gather : asked_for.encode-gather-given
+encode-gather = record {
+  bytes = λ now.
+    (now.start ≤ now.i) × (now.i ≤ length now.input.now) × (now.digit < now.from) × (now.from ≤ 2 ^ 56)
+    × (number 256 (take now.i now.input.now) ≡ number 256 (take now.start now.input.now) * now.from + now.digit)
+    × (now.i ≡ now.start → now.from ≡ 1);
+  bytes-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub encode-text_digits : asked_for.encode-text_digits-given
+encode-text_digits = record {
+  groups = λ now.
+    (now.i ≤ length now.input.now)
+    × Holds 58 (number 256 (take now.i now.input.now)) now.args.output.old now.output.old (some now.index);
+  groups-measure = λ now. length now.input - now.i;
+}
+
+-- The characters go in nine at a time, and 58 ^ 9 is this number.
+abbrev pub decode-gather : asked_for.decode-gather-given
+decode-gather = record {
+  characters = λ now.
+    (now.start ≤ now.i) × (now.i ≤ length now.input.now) × (now.digit < now.from)
+    × (now.from ≤ 7427658739644928)
+    × (read_to now.alpha.now now.input.now now.i
+      ≡ read_to now.alpha.now now.input.now now.start * now.from + now.digit)
+    × (GoodTo now.alpha.now now.input.now now.start → GoodTo now.alpha.now now.input.now now.i)
+    × (now.i ≡ now.start → now.from ≡ 1);
+  characters-measure = λ now. length now.input - now.i;
+}
+
+abbrev pub decode-byte_digits : asked_for.decode-byte_digits-given
+decode-byte_digits = record {
+  groups = λ now.
+    (now.i ≤ length now.input.now) × GoodTo now.alpha.now now.input.now now.i
+    × Holds 256 (read_to now.alpha.now now.input.now now.i) now.args.output.old now.output.old (some now.index);
+  groups-measure = λ now. length now.input - now.i;
+}

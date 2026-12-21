@@ -1,0 +1,195 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Characters and bytes go into a buffer in groups.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bs58.specs use
+    Gathered, GoodTo, Holds, IsLowest, ReadDigits, code, first_bad, low, lowest, number, place, read_to, refusal,
+    value, values
+from Rattle.bs58.specs.Lemmas.Digits use longer, low-lowest, lowest_is, number-snoc
+from Rattle.bs58.specs.Lemmas.Lists use at_is, map-append
+from Rattle.bs58.specs.Lemmas.Places use Valid, bad-here, code_none, code_some, found, good-snoc, place-ascii
+from Rattle.bs58.types use decode-Error
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, take_next
+from RattleGenerated.Prelude use Err, Ok
+from native.List use
+    drop, drop-drop, drop-eq-get_or-cons, get_elem?, get_or, length, length-take_of_le, take, take-append-drop,
+    take_of_length-le
+from native.Nat use mul-le-mul_left
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A buffer that holds one number, and then another
+
+pub drop-later : (xs ys : List ℕ) (i j : ℕ) → i ≤ j → drop i xs ≡ drop i ys → drop j xs ≡ drop j ys
+drop-later xs ys i j le same =
+    let sum : i + (j - i) ≡ j = omega only (le) in
+    ap (λ k. drop k xs) (sym sum) ∙ sym (drop-drop (j - i) i xs) ∙ ap (drop (j - i)) same ∙ drop-drop (j - i) i ys
+      ∙ ap (λ k. drop k ys) sum
+
+pub held-digits : (b n index : ℕ) (old now : List ℕ) → 2 ≤ b → length now ≡ length old
+    → Holds b n old now (some index)
+    → (index ≤ length now) × IsLowest b (take index now)
+held-digits b n index old now two lengths held =
+    (omega only (held.1, lengths), subst (IsLowest b) (sym held.2) (lowest_is b n two))
+
+pub held-on : (b n m index digit from : ℕ) (old now new : List ℕ) (result : Option ℕ) → 2 ≤ b
+    → length now ≡ length old
+    → digit < from
+    → m ≡ n * from + digit
+    → Holds b n old now (some index)
+    → Holds b (low b (take index now) * from + digit) now new result
+    → Holds b m old new result
+held-on b n m index digit from old now new result two lengths small sum held more =
+    let value : low b (take index now) * from + digit ≡ m =
+      ap (λ xs. low b xs * from + digit) held.2 ∙ ap (λ k. k * from + digit) (low-lowest b n two) ∙ sym sum in
+    let once : n * 1 ≤ n * from = mul-le-mul_left n (omega only (small)) in
+    let grows : length (lowest b n) ≤ length (lowest b m) = longer b n m two (omega only (once, sum)) in
+    go result (subst (λ k. Holds b k now new result) value more) grows
+  where
+    go : (result : Option ℕ) → Holds b m now new result → length (lowest b n) ≤ length (lowest b m)
+        → Holds b m old new result
+    go none it _ = subst (λ k. k < length (lowest b m)) lengths it
+    go (some next) it grows =
+      ( it.0
+      , omega only (it.1, lengths)
+      , it.2
+      , it.3 ∙ drop-later now old index next (omega only (it.0, held.0, grows)) held.3 )
+
+pub held-none : (b : ℕ) (old : List ℕ) → Holds b 0 old old (some 0)
+held-none b old = (refl, omega, refl, refl)
+
+-- ---- One more byte or character
+
+pub byte-in : (bytes : List ℕ) (start i digit from v digit′ from′ i′ : ℕ) → i < length bytes
+    → get_elem? bytes i ≡ some v
+    → v < 256
+    → from ≤ 281474976710656
+    → digit′ ≡ digit * 256 + v
+    → from′ ≡ from * 256
+    → i′ ≡ i + 1
+    → (start ≤ i) × (i ≤ length bytes) × (digit < from) × (from ≤ 2 ^ 56)
+      × (number 256 (take i bytes) ≡ number 256 (take start bytes) * from + digit)
+      × (i ≡ start → from ≡ 1)
+    → (start ≤ i′) × (i′ ≤ length bytes) × (digit′ < from′) × (from′ ≤ 2 ^ 56)
+      × (number 256 (take i′ bytes) ≡ number 256 (take start bytes) * from′ + digit′)
+      × (i′ ≡ start → from′ ≡ 1)
+byte-in bytes start i digit from v digit′ from′ i′ inside at small few one two three held =
+    let next : number 256 (take (i + 1) bytes) ≡ number 256 (take i bytes) * 256 + v =
+      ap (number 256) (take_next bytes i at) ∙ number-snoc 256 (take i bytes) v in
+    rw (one, two, three)
+      ( omega only (held.0)
+      , omega only (inside)
+      , omega only (held.2, small)
+      , omega only (few)
+      , next ∙ rw held.4 omega
+      , λ same. absurd (omega only (same, held.0)) )
+
+pub read-next : (alphabet text : List ℕ) (i c v : ℕ) → get_elem? text i ≡ some c → place c alphabet ≡ some v
+    → read_to alphabet text (i + 1) ≡ read_to alphabet text i * 58 + v
+read-next alphabet text i c v at is =
+    let digit : value alphabet c ≡ v = grind only (is) in
+    ap (λ xs. number 58 (values alphabet xs)) (take_next text i at)
+      ∙ ap (number 58) (map-append (value alphabet) (take i text) [ c ])
+      ∙ number-snoc 58 (values alphabet (take i text)) (value alphabet c)
+      ∙ ap (λ k. read_to alphabet text i * 58 + k) digit
+
+pub good-next : (alphabet text : List ℕ) (i c v : ℕ) → get_elem? text i ≡ some c → place c alphabet ≡ some v
+    → GoodTo alphabet text i
+    → GoodTo alphabet text (i + 1)
+good-next alphabet text i c v at is good =
+    ap (first_bad alphabet 0) (take_next text i at) ∙ good-snoc alphabet 0 (take i text) c good is
+
+abbrev pub Gathering : (alphabet text : List ℕ) (start i digit from : ℕ) → Type 0
+Gathering alphabet text start i digit from =
+    (start ≤ i) × (i ≤ length text) × (digit < from) × (from ≤ 7427658739644928)
+      × (read_to alphabet text i ≡ read_to alphabet text start * from + digit)
+      × (GoodTo alphabet text start → GoodTo alphabet text i)
+      × (i ≡ start → from ≡ 1)
+
+pub character-in : (alphabet table text : List ℕ) (start i digit from c v digit′ from′ i′ : ℕ)
+    → length alphabet ≡ 58
+    → ((c : ℕ) → c < 128 → get_or table c 0 ≡ code alphabet c)
+    → get_elem? text i ≡ some c
+    → c ≤ 127
+    → get_elem? table c ≡ some v
+    → v ≢ 255
+    → from ≤ 128063081718016
+    → digit′ ≡ digit * 58 + v
+    → from′ ≡ from * 58
+    → i′ ≡ i + 1
+    → Gathering alphabet text start i digit from
+    → Gathering alphabet text start i′ digit′ from′
+character-in alphabet table text start i digit from c v digit′ from′ i′ size same at low-c there known few one two three
+    held =
+    let coded : v ≡ code alphabet c = sym (at_is table c there) ∙ same c (omega only (low-c)) in
+    let is : place c alphabet ≡ some v = code_some alphabet c v coded known in
+    let small : v < 58 = omega only ((found c alphabet v is).0, size) in
+    rw (one, two, three)
+      ( omega only (held.0)
+      , omega only (at_bound text i at)
+      , omega only (held.2, small)
+      , omega only (few)
+      , read-next alphabet text i c v at is ∙ rw held.4 omega
+      , (λ good. good-next alphabet text i c v at is (held.5 good))
+      , λ again. absurd (omega only (again, held.0)) )
+
+-- Why the characters end.
+pub gathered : (alphabet text : List ℕ) (start i digit from : ℕ)
+    → (i ≡ start → place (get_or text start 0) alphabet ≡ none)
+    → Gathering alphabet text start i digit from
+    → Gathered alphabet text start digit from i
+gathered alphabet text start i digit from ends held =
+    (held.0, held.1, held.2, omega only (held.3), held.4, held.5, ends)
+
+pub ends-table : (alphabet table text : List ℕ) (start i c v : ℕ) → length alphabet ≡ 58
+    → ((c : ℕ) → c < 128 → get_or table c 0 ≡ code alphabet c)
+    → get_elem? text i ≡ some c
+    → c ≤ 127
+    → get_elem? table c ≡ some v
+    → v ≡ 255
+    → i ≡ start
+    → place (get_or text start 0) alphabet ≡ none
+ends-table alphabet table text start i c v size same at low-c there unknown here =
+    let coded : v ≡ code alphabet c = sym (at_is table c there) ∙ same c (omega only (low-c)) in
+    ap (λ k. place (get_or text k 0) alphabet) (sym here) ∙ ap (λ k. place k alphabet) (at_is text i at)
+      ∙ code_none alphabet c v (omega only (size)) coded unknown
+
+pub ends-ascii : (alphabet text : List ℕ) (start i c : ℕ) → Valid alphabet → get_elem? text i ≡ some c
+    → 127 < c
+    → i ≡ start
+    → place (get_or text start 0) alphabet ≡ none
+ends-ascii alphabet text start i c valid at high here =
+    ap (λ k. place (get_or text k 0) alphabet) (sym here) ∙ ap (λ k. place k alphabet) (at_is text i at)
+      ∙ place-ascii alphabet c valid (omega only (high))
+
+-- ---- The groups of a text
+
+pub read-all : (alphabet text : List ℕ) (i : ℕ) → length text ≤ i
+    → read_to alphabet text i ≡ number 58 (values alphabet text)
+read-all alphabet text i all = ap (λ xs. number 58 (values alphabet xs)) (take_of_length-le text all)
+
+pub good-all : (alphabet text : List ℕ) (i : ℕ) → length text ≤ i → GoodTo alphabet text i
+    → first_bad alphabet 0 text ≡ none
+good-all alphabet text i all good = sym (ap (first_bad alphabet 0) (take_of_length-le text all)) ∙ good
+
+-- The first character that isn't in the alphabet is the first bad one.
+pub stops-at : (alphabet text : List ℕ) (at : ℕ) → at < length text → GoodTo alphabet text at
+    → place (get_or text at 0) alphabet ≡ none
+    → first_bad alphabet 0 text ≡ some at
+stops-at alphabet text at inside good bad =
+    let split : take at text ++ get_or text at 0 ∷ drop (suc at) text ≡ text =
+      ap (λ xs. take at text ++ xs) (sym (drop-eq-get_or-cons text at 0 inside)) ∙ take-append-drop at text in
+    let size : 0 + length (take at text) ≡ at = omega only (length-take_of_le at text (omega only (inside))) in
+    sym (ap (first_bad alphabet 0) split)
+      ∙ bad-here alphabet 0 (take at text) (drop (suc at) text) (get_or text at 0) good bad
+      ∙ ap some size
+
+pub refusal-high : (c at : ℕ) → 127 < c → decode-Error.NonAsciiCharacter at ≡ refusal c at
+refusal-high c at high = grind only (high)
+
+pub refusal-low : (c at : ℕ) → c ≤ 127 → decode-Error.InvalidCharacter c at ≡ refusal c at
+refusal-low c at under = grind only (under)

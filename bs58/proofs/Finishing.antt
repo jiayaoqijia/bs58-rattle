@@ -1,0 +1,547 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The digits get their leading zeros, are turned around, and are the whole text or all the bytes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.bs58.crate.proofs.Reading use drop-later, good-all, stops-at
+from Rattle.bs58.specs use
+    Below, Counted, DecodedInto, DecodedOnto, EncodedInto, GoodTo, Holds, Overwritten, ReadDigits, checked, decode,
+    encode, fault, first_bad, leading, lowest, new_alphabet, number, place, read, read_into, read_to, recode,
+    refusal, symbol, symbols, then_unchecked, unchecked, value, values, width, zeros
+from Rattle.bs58.specs.Lemmas.Checks use unchecked-front
+from Rattle.bs58.specs.Lemmas.Digits use longer, number-take
+from Rattle.bs58.specs.Lemmas.Lists use at_is, behind, map-append, map-reverse, turned, zeros-reverse
+from Rattle.bs58.specs.Lemmas.Places use Valid, apart, found, is_ascii, leading-values, some-or-none
+from Rattle.bs58.specs.Lemmas.Whole use decode-bound, encode-bound, lowest-bound, recode-length, recode-below
+from Rattle.bs58.types use Check, Disabled, alphabet-Error, decode-Error, encode-Error
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Str use IsAscii
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use leb, ltb
+from native.List use
+    drop, drop_left, get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-map, length-replicate,
+    length-reverse, length-take, length-take_of_le, replicate, take, take-append-drop, take_left, take_of_length-le
+from std.Bool use cond, false, true
+from std.List use List, [], append_assoc, append-nil, map, reverse, reverse-reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Zeros behind the digits, and all of it turned around
+
+pub laid : (from to index count end : ℕ) (items old one two : List ℕ) → length one ≡ length old
+    → Holds to (number from items) old one (some index)
+    → count ≡ leading 0 items
+    → (end ≡ index + count) × (end ≤ length one)
+      × (two ≡ (take index one ++ zeros count) ++ drop end one)
+    → (reverse (take end two) ≡ recode from to items) × (drop end two ≡ drop end old)
+      × (end ≡ length (recode from to items))
+      × (end ≤ length old)
+laid from to index count end items old one two lengths held counts pushed =
+    let digits-size : length (take index one) ≡ index =
+      length-take_of_le index one (omega only (held.1, lengths)) in
+    let front-size : length (take index one ++ zeros count) ≡ end =
+      length-append (take index one) (zeros count)
+        ∙ omega only (digits-size, length-replicate {A = ℕ} count 0, pushed.0) in
+    ( turned (take index one) one two index count end digits-size pushed.0 pushed.2
+        ∙ ap (λ k. zeros k ++ reverse (take index one)) counts
+        ∙ ap (λ xs. zeros (leading 0 items) ++ reverse xs) held.2
+    , behind (take index one ++ zeros count) one two end front-size pushed.2
+        ∙ drop-later one old index end (omega only (pushed.0)) held.3
+    , omega only (pushed.0, counts, held.0, recode-length from to items)
+    , omega only (pushed.1, lengths) )
+
+pub no-zeros : (from to index count : ℕ) (items old one : List ℕ) → length one ≡ length old
+    → Holds to (number from items) old one (some index)
+    → count ≡ leading 0 items
+    → length one < index + count
+    → length old < length (recode from to items)
+no-zeros from to index count items old one lengths held counts short =
+    omega only (lengths, held.0, counts, short, recode-length from to items)
+
+pub no-digits : (from to : ℕ) (items old : List ℕ) → length old < length (lowest to (number from items))
+    → length old < length (recode from to items)
+no-digits from to items old short = omega only (short, recode-length from to items)
+
+-- ---- Encoding
+
+pub text-size : (alphabet bytes : List ℕ) → length (encode alphabet bytes) ≡ length (recode 256 58 bytes)
+text-size alphabet bytes = length-map (recode 256 58 bytes) _
+
+pub text-small : (alphabet bytes old new : List ℕ) (result : Result ℕ encode-Error)
+    → length old < length (recode 256 58 bytes)
+    → result ≡ Err encode-Error.BufferTooSmall
+    → EncodedInto (encode alphabet bytes) old new result
+text-small alphabet bytes old new result short is =
+    let small : length old < length (encode alphabet bytes) = omega only (short, text-size alphabet bytes) in
+    let test : leb (length (encode alphabet bytes)) (length old) ≡ false = grind only (small) in
+    subst
+      (λ b. cond b ((result ≡ Ok (length (encode alphabet bytes))) × Overwritten (encode alphabet bytes) old new)
+        (result ≡ Err encode-Error.BufferTooSmall))
+      (sym test) is
+
+pub text-fits : (text old new : List ℕ) (result : Result ℕ encode-Error) → length text ≤ length old
+    → result ≡ Ok (length text)
+    → new ≡ text ++ drop (length text) old
+    → EncodedInto text old new result
+text-fits text old new result fits is written =
+    let test : leb (length text) (length old) ≡ true = grind only (fits) in
+    subst
+      (λ b. cond b ((result ≡ Ok (length text)) × Overwritten text old new)
+        (result ≡ Err encode-Error.BufferTooSmall))
+      (sym test) (is, written)
+
+pub below-front : (b : ℕ) (n : ℕ) (xs : List ℕ) → Below b xs → Below b (take n xs)
+below-front b zero xs _ = tt
+below-front b (suc n) [] _ = tt
+below-front b (suc n) (x ∷ xs) all = (all.0, below-front b n xs all.1)
+
+-- The front half after the split is what `translate` and `reverse` get.
+pub written-text : (alphabet bytes old two front turn new : List ℕ) (end : ℕ)
+    → (reverse (take end two) ≡ recode 256 58 bytes) × (drop end two ≡ drop end old)
+      × (end ≡ length (recode 256 58 bytes))
+      × (end ≤ length old)
+    → front ≡ symbols alphabet (take end two)
+    → turn ≡ reverse front
+    → new ≡ turn ++ drop end two
+    → EncodedInto (encode alphabet bytes) old new (Ok end)
+written-text alphabet bytes old two front turn new end done mapped back is =
+    let size : length (encode alphabet bytes) ≡ end = omega only (text-size alphabet bytes, done.2) in
+    let text : turn ≡ encode alphabet bytes =
+      back ∙ ap reverse mapped ∙ sym (map-reverse _ (take end two)) ∙ ap (symbols alphabet) done.0 in
+    text-fits (encode alphabet bytes) old new (Ok end) (omega only (size, done.3)) (ap Ok (sym size))
+      (is ∙ ap (λ xs. xs ++ drop end two) text
+        ∙ ap (λ xs. encode alphabet bytes ++ xs) (done.1 ∙ ap (λ k. drop k old) (sym size)))
+
+pub digits-below : (bytes two : List ℕ) (end : ℕ) → reverse (take end two) ≡ recode 256 58 bytes
+    → Below 58 (reverse (recode 256 58 bytes))
+    → Below 58 (take end two)
+digits-below bytes two end is all =
+    subst (Below 58) (ap reverse (sym is) ∙ reverse-reverse (take end two)) all
+
+zero-plus : (n : ℕ) → 0 + n ≡ n
+zero-plus n = omega
+
+pub take-behind : (old new : List ℕ) (len : ℕ) → take (length old + len) (old ++ new) ≡ old ++ take len new
+take-behind [] new len = ap (λ k. take k new) (zero-plus len)
+take-behind (x ∷ old) new len =
+    let next : suc (length old) + len ≡ suc (length old + len) = omega in
+    ap (λ k. take k (x ∷ old ++ new)) next ∙ ap (λ xs. x ∷ xs) (take-behind old new len)
+
+-- Behind the end of a `Vec`.
+pub text-behind : (text old rest new last : List ℕ) (len : ℕ) → EncodedInto text rest new (Ok len)
+    → last ≡ take (length old + len) (old ++ new)
+    → (len ≡ length text) × (last ≡ old ++ text)
+text-behind text old rest new last len written is =
+    let cases : (leb (length text) (length rest) ≡ true) ⊎ (leb (length text) (length rest) ≡ false) = grind in
+    elim cases [
+      | inl test ↦
+        let yes : (◌≡◌ {A = Result ℕ encode-Error} (Ok len) (Ok (length text))) × Overwritten text rest new =
+          subst
+            (λ b. cond b ((◌≡◌ {A = Result ℕ encode-Error} (Ok len) (Ok (length text))) × Overwritten text rest new)
+              (◌≡◌ {A = Result ℕ encode-Error} (Ok len) (Err encode-Error.BufferTooSmall)))
+            test written in
+        let size : len ≡ length text = grind only (yes.0) in
+        ( size
+        , is ∙ take-behind old new len
+          ∙ ap (λ xs. old ++ xs)
+            (ap (take len) yes.1 ∙ ap (λ k. take k (text ++ drop (length text) rest)) size
+              ∙ take_left text (drop (length text) rest)) )
+      | inr test ↦
+        let no : ◌≡◌ {A = Result ℕ encode-Error} (Ok len) (Err encode-Error.BufferTooSmall) =
+          subst
+            (λ b. cond b ((◌≡◌ {A = Result ℕ encode-Error} (Ok len) (Ok (length text))) × Overwritten text rest new)
+              (◌≡◌ {A = Result ℕ encode-Error} (Ok len) (Err encode-Error.BufferTooSmall)))
+            test written in
+        absurd (grind only (no))
+    ]
+
+abbrev Fits : (text old new : List ℕ) → encode-Error → Type 0
+Fits text old new error =
+    (◌≡◌ {A = Result ℕ encode-Error} (Err error) (Ok (length text))) × Overwritten text old new
+
+pub never-small : (alphabet bytes rest new : List ℕ) (error : encode-Error) → Below 256 bytes
+    → length bytes + (length bytes + 1) / 2 ≤ length rest
+    → EncodedInto (encode alphabet bytes) rest new (Err error)
+    → ⊥
+never-small alphabet bytes rest new error all room written =
+    let fits : length (encode alphabet bytes) ≤ length rest = omega only (encode-bound alphabet bytes all, room) in
+    let test : leb (length (encode alphabet bytes)) (length rest) ≡ true = grind only (fits) in
+    let yes : Fits (encode alphabet bytes) rest new error =
+      subst
+        (λ b. cond b (Fits (encode alphabet bytes) rest new error)
+          (◌≡◌ {A = Result ℕ encode-Error} (Err error) (Err encode-Error.BufferTooSmall)))
+        test written in
+    grind only (yes.0)
+
+-- Every character is ASCII, so the text is UTF-8.
+pub text-ascii : (alphabet ds : List ℕ) → length alphabet ≡ 58 → Valid alphabet → Below 58 ds
+    → IsAscii (symbols alphabet ds)
+text-ascii alphabet [] _ _ _ i byte inside _ = absurd (omega only (inside))
+text-ascii alphabet (d ∷ ds) size valid all zero byte _ at =
+    let small = is_ascii alphabet valid d (omega only (all.0, size)) in
+    let same : get_or alphabet d 0 ≡ byte = grind only (at) in
+    omega only (small, same)
+text-ascii alphabet (d ∷ ds) size valid all (suc i) byte inside at =
+    text-ascii alphabet ds size valid all.1 i byte (omega only (inside)) at
+
+-- ---- Decoding
+
+abbrev pub ReadInto : (alphabet text old new : List ℕ) → Result ℕ decode-Error → Type 0
+ReadInto alphabet text old new result =
+    elim (read_into alphabet (length old) text) [
+      | Ok bytes ↦ (result ≡ Ok (length bytes)) × Overwritten bytes old new
+      | Err error ↦ result ≡ Err error
+    ]
+
+pub into-ok : (alphabet text old new : List ℕ) (result : Result ℕ decode-Error) → first_bad alphabet 0 text ≡ none
+    → length (decode alphabet text) ≤ length old
+    → result ≡ Ok (length (decode alphabet text))
+    → Overwritten (decode alphabet text) old new
+    → ReadInto alphabet text old new result
+into-ok alphabet text old new result good fits is written =
+    let test : leb (length (decode alphabet text)) (length old) ≡ true = grind only (fits) in
+    let whole : read_into alphabet (length old) text ≡ Ok (decode alphabet text) = grind only (good, test) in
+    subst
+      (λ r. elim r [
+        | Ok bytes ↦ (result ≡ Ok (length bytes)) × Overwritten bytes old new
+        | Err error ↦ result ≡ Err error
+      ]) (sym whole) (is, written)
+
+pub into-err : (alphabet text old new : List ℕ) (result : Result ℕ decode-Error) (error : decode-Error)
+    → read_into alphabet (length old) text ≡ Err error
+    → result ≡ Err error
+    → ReadInto alphabet text old new result
+into-err alphabet text old new result error whole is =
+    subst
+      (λ r. elim r [
+        | Ok bytes ↦ (result ≡ Ok (length bytes)) × Overwritten bytes old new
+        | Err error ↦ result ≡ Err error
+      ]) (sym whole) is
+
+pub good-small : (alphabet text : List ℕ) (room : ℕ) → first_bad alphabet 0 text ≡ none
+    → room < length (decode alphabet text)
+    → read_into alphabet room text ≡ Err decode-Error.BufferTooSmall
+good-small alphabet text room good short =
+    let test : leb (length (decode alphabet text)) room ≡ false = grind only (short) in
+    grind only (good, test)
+
+pub width-is : (alphabet text : List ℕ) (at : ℕ)
+    → width alphabet (take at text) ≡ length (lowest 256 (read_to alphabet text at))
+width-is alphabet text at = length-reverse (lowest 256 (read_to alphabet text at))
+
+pub bad-small : (alphabet text : List ℕ) (room at : ℕ) → first_bad alphabet 0 text ≡ some at
+    → room < length (lowest 256 (read_to alphabet text at))
+    → read_into alphabet room text ≡ Err decode-Error.BufferTooSmall
+bad-small alphabet text room at bad short =
+    let small : room < width alphabet (take at text) = omega only (short, width-is alphabet text at) in
+    let test : leb (width alphabet (take at text)) room ≡ false = grind only (small) in
+    grind only (bad, test)
+
+pub bad-fits : (alphabet text : List ℕ) (room at : ℕ) → first_bad alphabet 0 text ≡ some at
+    → length (lowest 256 (read_to alphabet text at)) ≤ room
+    → read_into alphabet room text ≡ Err (refusal (get_or text at 0) at)
+bad-fits alphabet text room at bad fits =
+    let enough : width alphabet (take at text) ≤ room = omega only (fits, width-is alphabet text at) in
+    let test : leb (width alphabet (take at text)) room ≡ true = grind only (enough) in
+    grind only (bad, test)
+
+bad-after : (alphabet : List ℕ) (from at : ℕ) (text : List ℕ) → first_bad alphabet from text ≡ some at → from ≤ at
+bad-after alphabet from at [] is = apart at (sym is)
+bad-after alphabet from at (c ∷ rest) is =
+    elim (some-or-none (place c alphabet)) [
+      | inl it ↦
+        let more : first_bad alphabet (suc from) rest ≡ some at = grind only (is, it.1) in
+        omega only (bad-after alphabet (suc from) at rest more)
+      | inr no-place ↦
+        let same : from ≡ at = grind only (is, no-place) in
+        omega only (same)
+    ]
+
+-- What is good so far ends before the first bad character.
+good-before : (alphabet : List ℕ) (from count at : ℕ) (text : List ℕ)
+    → first_bad alphabet from (take count text) ≡ none
+    → first_bad alphabet from text ≡ some at
+    → from + count ≤ at
+good-before alphabet from zero at text _ is = omega only (bad-after alphabet from at text is)
+good-before alphabet from (suc count) at [] _ is = apart at (sym is)
+good-before alphabet from (suc count) at (c ∷ rest) good is =
+    elim (some-or-none (place c alphabet)) [
+      | inl it ↦
+        let fine : first_bad alphabet (suc from) (take count rest) ≡ none = grind only (good, it.1) in
+        let more : first_bad alphabet (suc from) rest ≡ some at = grind only (is, it.1) in
+        omega only (good-before alphabet (suc from) count at rest fine more)
+      | inr no-place ↦ apart from (grind only (good, no-place))
+    ]
+
+map-take : (f : ℕ → ℕ) (n : ℕ) (xs : List ℕ) → map f (take n xs) ≡ take n (map f xs)
+map-take f zero xs = refl
+map-take f (suc n) [] = refl
+map-take f (suc n) (x ∷ xs) = ap (λ zs. f x ∷ zs) (map-take f n xs)
+
+take-both : (m n : ℕ) (xs : List ℕ) → m ≤ n → take m (take n xs) ≡ take m xs
+take-both zero n xs _ = refl
+take-both (suc m) zero xs le = absurd (omega only (le))
+take-both (suc m) (suc n) [] _ = refl
+take-both (suc m) (suc n) (x ∷ xs) le = ap (λ zs. x ∷ zs) (take-both m n xs (omega only (le)))
+
+read-less : (alphabet text : List ℕ) (m n : ℕ) → m ≤ n → read_to alphabet text m ≤ read_to alphabet text n
+read-less alphabet text m n le =
+    let part : read_to alphabet text m ≡ number 58 (take m (values alphabet (take n text))) =
+      ap (λ xs. number 58 (values alphabet xs)) (sym (take-both m n text le))
+        ∙ ap (number 58) (map-take (value alphabet) m (take n text)) in
+    omega only (part, number-take 58 m (values alphabet (take n text)) omega)
+
+read-under : (alphabet text : List ℕ) (m : ℕ) → read_to alphabet text m ≤ number 58 (values alphabet text)
+read-under alphabet text m =
+    let part : read_to alphabet text m ≡ number 58 (take m (values alphabet text)) =
+      ap (number 58) (map-take (value alphabet) m text) in
+    omega only (part, number-take 58 m (values alphabet text) omega)
+
+-- An error in the digits is the error of the whole.
+pub digits-failed : (alphabet text old new now : List ℕ) (error : decode-Error)
+    → ReadDigits alphabet text old now (Err error)
+    → ReadInto alphabet text old new (Err error)
+digits-failed alphabet text old new now error (inr (at, good, inside, fits, bad, is)) =
+    into-err alphabet text old new (Err error) (refusal (get_or text at 0) at)
+      (bad-fits alphabet text (length old) at (stops-at alphabet text at inside good bad) fits) (ap Err is)
+digits-failed alphabet text old new now error (inl (at, good, short, is)) =
+    into-err alphabet text old new (Err error) decode-Error.BufferTooSmall
+      (elim (some-or-none (first_bad alphabet 0 text)) [
+        | inl it ↦
+          let after : at ≤ it.0 = omega only (good-before alphabet 0 at it.0 text good it.1) in
+          bad-small alphabet text (length old) it.0 it.1
+            (omega only (short,
+              longer 256 (read_to alphabet text at) (read_to alphabet text it.0) omega
+                (read-less alphabet text at it.0 after)))
+        | inr fine ↦
+          good-small alphabet text (length old) fine
+            (no-digits 58 256 (values alphabet text) old
+              (omega only (short,
+                longer 256 (read_to alphabet text at) (number 58 (values alphabet text)) omega
+                  (read-under alphabet text at))))
+      ]) (ap Err is)
+
+pub written-bytes : (alphabet text old two turn new : List ℕ) (end : ℕ) → first_bad alphabet 0 text ≡ none
+    → (reverse (take end two) ≡ recode 58 256 (values alphabet text)) × (drop end two ≡ drop end old)
+      × (end ≡ length (recode 58 256 (values alphabet text)))
+      × (end ≤ length old)
+    → turn ≡ reverse (take end two)
+    → new ≡ turn ++ drop end two
+    → ReadInto alphabet text old new (Ok end)
+written-bytes alphabet text old two turn new end good done back is =
+    into-ok alphabet text old new (Ok end) good (omega only (done.2, done.3)) (ap Ok done.2)
+      (is ∙ ap (λ xs. xs ++ drop end two) (back ∙ done.0)
+        ∙ ap (λ xs. decode alphabet text ++ xs) (done.1 ∙ ap (λ k. drop k old) done.2))
+
+-- ---- The check at the end
+
+leb-or : (a b : ℕ) → (leb a b ≡ true) ⊎ (leb a b ≡ false)
+leb-or a b = grind
+
+-- What was read is all the bytes, or an error.
+pub outcome : (alphabet : List ℕ) (room : ℕ) (text : List ℕ)
+    → (read_into alphabet room text ≡ Ok (decode alphabet text))
+      ⊎ ((error : decode-Error) × (read_into alphabet room text ≡ Err error))
+outcome alphabet room text =
+    elim (some-or-none (first_bad alphabet 0 text)) [
+      | inl it ↦
+        elim (leb-or (width alphabet (take it.0 text)) room) [
+          | inl test ↦ inr (refusal (get_or text it.0 0) it.0, grind only (it.1, test))
+          | inr test ↦ inr (decode-Error.BufferTooSmall, grind only (it.1, test))
+        ]
+      | inr good ↦
+        elim (leb-or (length (decode alphabet text)) room) [
+          | inl test ↦ inl (grind only (good, test))
+          | inr test ↦ inr (decode-Error.BufferTooSmall, grind only (good, test))
+        ]
+    ]
+
+abbrev Count : Type 0
+Count = Result ℕ decode-Error
+
+pub into-count : (alphabet text old new : List ℕ) (k : ℕ) → ReadInto alphabet text old new (Ok k)
+    → (read_into alphabet (length old) text ≡ Ok (decode alphabet text)) × (k ≡ length (decode alphabet text))
+      × Overwritten (decode alphabet text) old new
+into-count alphabet text old new k read =
+    elim (outcome alphabet (length old) text) [
+      | inl whole ↦
+        let it : (◌≡◌ {A = Count} (Ok k) (Ok (length (decode alphabet text))))
+            × Overwritten (decode alphabet text) old new =
+          subst
+            (λ r. elim r [
+              | Ok bytes ↦ (◌≡◌ {A = Count} (Ok k) (Ok (length bytes))) × Overwritten bytes old new
+              | Err error ↦ ◌≡◌ {A = Count} (Ok k) (Err error)
+            ]) whole read in
+        (whole, grind only (it.0), it.1)
+      | inr bad ↦
+        let it : ◌≡◌ {A = Count} (Ok k) (Err bad.0) =
+          subst
+            (λ r. elim r [
+              | Ok bytes ↦ (◌≡◌ {A = Count} (Ok k) (Ok (length bytes))) × Overwritten bytes old new
+              | Err error ↦ ◌≡◌ {A = Count} (Ok k) (Err error)
+            ]) bad.1 read in
+        absurd (grind only (it))
+    ]
+
+pub verified : (alphabet text old one front new : List ℕ) (check : Check) (k : ℕ) (result : Result ℕ decode-Error)
+    → ReadInto alphabet text old one (Ok k)
+    → front ≡ take k one
+    → Counted (unchecked check front) result
+    → new ≡ one
+    → DecodedInto alphabet check text old new result
+verified alphabet text old one front new check k result read fronts counted same =
+    let it = into-count alphabet text old one k read in
+    let bytes : front ≡ decode alphabet text =
+      fronts ∙ ap (λ j. take j one) it.1 ∙ ap (take (length (decode alphabet text))) it.2
+        ∙ take_left (decode alphabet text) (drop (length (decode alphabet text)) old) in
+    ( subst (λ r. Counted (then_unchecked check r) result) (sym it.0)
+        (subst (λ xs. Counted (unchecked check xs) result) bytes counted)
+    , (λ count _. same ∙ it.2) )
+
+-- ---- Behind the end of a `Vec`
+
+pub read-room : (alphabet text : List ℕ) (room : ℕ) → length alphabet ≡ 58 → length text ≤ room
+    → read_into alphabet room text ≡ read alphabet text
+read-room alphabet text room size enough =
+    elim (some-or-none (first_bad alphabet 0 text)) [
+      | inl it ↦
+        let short : length (take it.0 text) ≤ length text = omega only (length-take it.0 text) in
+        let fits : length (lowest 256 (read_to alphabet text it.0)) ≤ room =
+          omega only (lowest-bound alphabet (take it.0 text) size, short, enough) in
+        bad-fits alphabet text room it.0 it.1 fits ∙ grind only (it.1)
+      | inr good ↦
+        let test : leb (length (decode alphabet text)) room ≡ true =
+          grind only (omega_le (length (decode alphabet text)) (length text) room
+            (decode-bound alphabet text size) enough) in
+        grind only (good, test)
+    ]
+  where
+    omega_le : (a b c : ℕ) → a ≤ b → b ≤ c → a ≤ c
+    omega_le a b c one two = omega only (one, two)
+
+result-or : (r : Result (List ℕ) decode-Error)
+    → ((bytes : List ℕ) × (r ≡ Ok bytes)) ⊎ ((error : decode-Error) × (r ≡ Err error))
+result-or (Ok bytes) = inl (bytes, refl)
+result-or (Err error) = inr (error, refl)
+
+pub onto-ok : (alphabet text old rest new last : List ℕ) (check : Check) (k : ℕ) → length alphabet ≡ 58
+    → length text ≤ length rest
+    → DecodedInto alphabet check text rest new (Ok k)
+    → last ≡ take (length old + k) (old ++ new)
+    → DecodedOnto alphabet check text old last (Ok k)
+onto-ok alphabet text old rest new last check k size room done is =
+    let same = read-room alphabet text (length rest) size room in
+    let counted : Counted (then_unchecked check (read alphabet text)) (Ok k) =
+      subst (λ r. Counted (then_unchecked check r) (Ok k)) same done.0 in
+    ( counted
+    , elim (result-or (then_unchecked check (read alphabet text))) [
+      | inr bad ↦
+        let no : ◌≡◌ {A = Count} (Ok k) (Err bad.0) = subst (λ r. Counted r (Ok k)) bad.1 counted in
+        absurd (grind only (no))
+      | inl it ↦
+        let some-k : ◌≡◌ {A = Count} (Ok k) (Ok (length it.0)) = subst (λ r. Counted r (Ok k)) it.1 counted in
+        let count : k ≡ length it.0 = grind only (some-k) in
+        let front = left-front alphabet text check it.0 it.1 in
+        let whole = decode alphabet text in
+        let part : take k new ≡ it.0 =
+          ap (take k) (done.1 k refl)
+            ∙ take-front whole (drop (length whole) rest) k (omega only (count, front.0))
+            ∙ ap (λ j. take j whole) count ∙ sym front.1 in
+        subst (λ r. elim r [ Ok bytes ↦ last ≡ old ++ bytes | Err _ ↦ last ≡ old ]) (sym it.1)
+          (is ∙ take-behind old new k ∙ ap (λ xs. old ++ xs) part)
+    ] )
+  where
+    left-front : (alphabet text : List ℕ) (check : Check) (left : List ℕ)
+        → then_unchecked check (read alphabet text) ≡ Ok left
+        → (length left ≤ length (decode alphabet text)) × (left ≡ take (length left) (decode alphabet text))
+    left-front alphabet text check left is =
+        elim (some-or-none (first_bad alphabet 0 text)) [
+          | inl it ↦
+            let bad : read alphabet text ≡ Err (refusal (get_or text it.0 0) it.0) = grind only (it.1) in
+            let no : ◌≡◌ {A = Result (List ℕ) decode-Error} (Err (refusal (get_or text it.0 0) it.0)) (Ok left) =
+              sym (ap (then_unchecked check) bad) ∙ is in
+            absurd (grind only (no))
+          | inr good ↦
+            let fine : read alphabet text ≡ Ok (decode alphabet text) = grind only (good) in
+            unchecked-front check (decode alphabet text) left (sym (ap (then_unchecked check) fine) ∙ is)
+        ]
+    take-front : (xs ys : List ℕ) (n : ℕ) → n ≤ length xs → take n (xs ++ ys) ≡ take n xs
+    take-front xs ys zero _ = refl
+    take-front [] ys (suc n) le = absurd (omega only (le))
+    take-front (x ∷ xs) ys (suc n) le = ap (λ zs. x ∷ zs) (take-front xs ys n (omega only (le)))
+
+pub onto-err : (alphabet text old rest new last : List ℕ) (check : Check) (error : decode-Error)
+    → length alphabet ≡ 58
+    → length text ≤ length rest
+    → DecodedInto alphabet check text rest new (Err error)
+    → last ≡ take (length old + 0) (old ++ new)
+    → DecodedOnto alphabet check text old last (Err error)
+onto-err alphabet text old rest new last check error size room done is =
+    let same = read-room alphabet text (length rest) size room in
+    let counted : Counted (then_unchecked check (read alphabet text)) (Err error) =
+      subst (λ r. Counted (then_unchecked check r) (Err error)) same done.0 in
+    ( counted
+    , elim (result-or (then_unchecked check (read alphabet text))) [
+      | inl it ↦
+        let no : ◌≡◌ {A = Count} (Err error) (Ok (length it.0)) =
+          subst (λ r. Counted r (Err error)) it.1 counted in
+        absurd (grind only (no))
+      | inr bad ↦
+        subst (λ r. elim r [ Ok bytes ↦ last ≡ old ++ bytes | Err _ ↦ last ≡ old ]) (sym bad.1)
+          (is ∙ take-behind old new 0 ∙ append-nil old)
+    ] )
+
+-- ---- The contracts of the helpers, by name
+
+-- What `push_zeros` ensures.
+abbrev pub Pushed : (old new : List ℕ) (index count : ℕ) → Option ℕ → Type 0
+Pushed old new index count result =
+    elim result [
+      | some end ↦
+        (end ≡ index + count) × (end ≤ length old) × (new ≡ (take index old ++ zeros count) ++ drop end old)
+      | none ↦ length old < index + count
+    ]
+
+pub encoded-laid : (items old one two : List ℕ) (index count end : ℕ) → length one ≡ length old
+    → Holds 58 (number 256 items) old one (some index)
+    → count ≡ leading 0 items
+    → Pushed one two index count (some end)
+    → (reverse (take end two) ≡ recode 256 58 items) × (drop end two ≡ drop end old)
+      × (end ≡ length (recode 256 58 items))
+      × (end ≤ length old)
+encoded-laid items old one two index count end lengths held counts pushed =
+    laid 256 58 index count end items old one two lengths held counts pushed
+
+pub behind-front : (old long slice front more : List ℕ) (middle : ℕ) → long ≡ old ++ more → slice ≡ long
+    → front ≡ take middle slice
+    → middle ≡ length old
+    → front ≡ old
+behind-front old long slice front more middle one two three four =
+    three ∙ ap (λ k. take k slice) four ∙ ap (take (length old)) (two ∙ one) ∙ take_left old more
+
+pub alphabet-valid : (alphabet : List ℕ) → new_alphabet alphabet ≡ Ok alphabet → Valid alphabet
+alphabet-valid alphabet is =
+    elim (fault-or (fault [] alphabet)) [
+      | inl good ↦ good
+      | inr bad ↦ absurd (grind only (bad.1, is))
+    ]
+  where
+    fault-or : (r : Option alphabet-Error) → (r ≡ none) ⊎ ((error : alphabet-Error) × (r ≡ some error))
+    fault-or none = inl refl
+    fault-or (some error) = inr (error, refl)
+
+pub plain : (check : Check) (bytes : List ℕ) → check ≡ Disabled → checked check bytes ≡ bytes
+plain check bytes is = ap (λ c. checked c bytes) is ∙ append-nil bytes
+
+-- The characters that stand for a leading zero are counted before they are read.
+pub first-count : (alphabet encode text : List ℕ) (first count : ℕ) → alphabet ≡ encode → length encode ≡ 58
+    → first_bad alphabet 0 text ≡ none
+    → get_elem? encode 0 ≡ some first
+    → count ≡ leading first text
+    → count ≡ leading 0 (values alphabet text)
+first-count alphabet encode text first count is size good at counts =
+    let zero-is : first ≡ symbol alphabet 0 = sym (at_is encode 0 at) ∙ ap (λ xs. get_or xs 0 0) (sym is) in
+    counts ∙ ap (λ x. leading x text) zero-is
+      ∙ sym (leading-values alphabet 0 text (omega only (ap length is, size)) good)

@@ -1,0 +1,850 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Constants
+pub mod Finishing
+pub mod Making
+pub mod Pushing
+pub mod Reading
+pub mod Summing
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bs58.crate.needs use
+    alphabet-impl-Alphabet-new-invariant_of-result-goal,
+    alphabet-impl-Alphabet-new-loop-i-init-goal,
+    alphabet-impl-Alphabet-new-loop-i-preserved-goal,
+    alphabet-impl-Alphabet-new-returns-then-c-ge128-goal,
+    alphabet-impl-Alphabet-new-returns-then-first-ne255-goal,
+    decode-append-returns-goal,
+    decode-byte_digits-groups-preserved-goal,
+    decode-byte_digits-push-requires-clause-held-goal,
+    decode-byte_digits-returns-goal,
+    decode-byte_digits-returns-in-None-goal,
+    decode-byte_digits-returns-then-end-i-goal,
+    decode-decode_into-returns-goal,
+    decode-gather-characters-preserved-goal,
+    decode-gather-returns-goal,
+    decode-read_into-returns-goal,
+    decode-read_into-returns-in-Err-goal,
+    decode-read_into-returns-in-None-goal,
+    decode-verify-returns-goal,
+    decode-verify-returns-then-bytes-expected_ver-goal,
+    decode-verify-returns-then-checksum-back-goal,
+    digits-leading-count-preserved-goal,
+    digits-leading-returns-then-items-x-goal,
+    digits-push-grow-init-goal,
+    digits-push-grow-preserved-goal,
+    digits-push-overflow_add-carry-goal,
+    digits-push-overflow_mul-carry-goal,
+    digits-push-returns-goal,
+    digits-push-returns-then-next-len-goal,
+    digits-push-scale-preserved-goal,
+    digits-push_zeros-fill-init-goal,
+    digits-push_zeros-fill-preserved-goal,
+    encode-append-returns-goal,
+    encode-append-unreachable!abort-allowed-goal,
+    encode-encode_into-returns-goal,
+    encode-encode_into-returns-in-None-goal,
+    encode-encode_into-returns-in-None-2-goal,
+    encode-encode_into-translate-requires-goal,
+    encode-gather-bytes-preserved-goal,
+    encode-impl-EncodeBuilder-a-I-into_string-returns-goal,
+    encode-impl-EncodeBuilder-a-I-into_vec-returns-goal,
+    encode-impl-EncodeBuilder-a-I-onto-returns-goal,
+    encode-signed-returns-in-Disabled-goal,
+    encode-text_digits-groups-preserved-goal,
+    encode-text_digits-push-requires-clause-held-goal,
+    encode-text_digits-returns-goal,
+    encode-text_digits-returns-in-None-goal,
+    encode-to_string-unreachable!abort-allowed-goal,
+    encode-translate-digits-preserved-goal,
+    encode-translate-in_bounds-alpha-encode-goal,
+    encode-translate-returns-goal
+from Rattle.bs58.crate.proofs.Finishing use
+    Pushed, ReadInto, alphabet-valid, behind-front, digits-below, digits-failed, encoded-laid, good-small, into-err,
+    never-small, no-digits, no-zeros, onto-err, onto-ok, text-ascii, text-behind, text-small, verified,
+    written-bytes, written-text, laid, plain, first-count
+from Rattle.bs58.crate.proofs.Summing use agrees, backs, differs, right-sum, sums, wrong-sum, wrong-version
+from Rattle.bs58.specs.Lemmas.Checks use Checks, check-strips, check-version
+from Rattle.bs58.crate.proofs.Making use
+    below-at, made-all, making-next, making-none, not-ascii, symbol-in, symbol-size, symbols-all, twice
+from Rattle.bs58.crate.proofs.Pushing use
+    below_at, below_next, grow-next, grow-step, grown, no-room, scale-next, scale-step, start-reach, under-most
+from Rattle.bs58.crate.proofs.Reading use
+    Gathering, byte-in, character-in, ends-ascii, ends-table, gathered, good-all, held-digits, held-on, read-all,
+    refusal-high, refusal-low
+from Rattle.bs58.specs.Lemmas.Digits use longer, number-take
+from Rattle.bs58.specs.Lemmas.Lists use at_is, each-below, filled, filled-none, leading-ends, leading-next, still
+from Rattle.bs58.specs.Lemmas.Whole use below-reverse, recode-below
+from Rattle.bs58.specs use
+    Below, Carried, Counted, DecodedInto, DecodedOnto, EncodedInto, Holds, ReadDigits, checked, code, encode, fault,
+    low, number, place, read_to, recode, refusal, symbols, values
+from Rattle.bs58.types use decode-Error, encode-Error
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.utf8 use IsUtf8
+from Rattle.std.contracts use string-String-read-Hidden
+from RattleGenerated.Prelude use Err, Ok
+from native.List use
+    drop, drop_left, get_elem?, get_or, length, length-replicate, replicate, set, take, take-append-drop,
+    take_of_length-le
+from std.Logic use inl, inr
+from std.List use [], append-nil, reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Pushing digits
+
+pub digits-push-overflow_mul-carry {𝓁} : digits-push-overflow_mul-carry-goal {𝓁}
+digits-push-overflow_mul-carry g known =
+    let small : known.element-output.value < g.TO =
+      below_next g.TO known.args.output.old known.scale.output known.scale.i known.args.index
+        known.element-output.value known.requires.held.1 known.scale-test.is known.scale.output-keeps_length
+        known.element-output.is known.scale.invariant.3 in
+    omega only (under-most g.TO known.args.from known.element-output.value 0 small
+      (omega only (known.requires.bases.2)), known.requires.bases.3, known.wide_words.address_space)
+
+pub digits-push-overflow_add-carry {𝓁} : digits-push-overflow_add-carry-goal {𝓁}
+digits-push-overflow_add-carry g known =
+    let small : known.element-output.value < g.TO =
+      below_next g.TO known.args.output.old known.scale.output known.scale.i known.args.index
+        known.element-output.value known.requires.held.1 known.scale-test.is known.scale.output-keeps_length
+        known.element-output.is known.scale.invariant.3 in
+    omega only (under-most g.TO known.args.from known.element-output.value known.scale.carry small
+      known.scale.invariant.1, known.requires.bases.3, known.wide_words.address_space)
+
+pub digits-push-scale-preserved {𝓁} : digits-push-scale-preserved-goal {𝓁}
+digits-push-scale-preserved g known =
+    let v = known.element-output.value in
+    let from = known.args.from in
+    let small : v < g.TO =
+      below_next g.TO known.args.output.old known.scale.output known.scale.i known.args.index v
+        known.requires.held.1 known.scale-test.is known.scale.output-keeps_length
+        known.element-output.is known.scale.invariant.3 in
+    let step =
+      scale-step g.TO from known.args.digit known.args.output.old known.scale.output known.scale.i
+        known.scale.carry v known.requires.bases.0 known.scale.output-keeps_length known.element-output.is small
+        known.scale.invariant.1 known.scale.invariant.2 known.scale.invariant.3 in
+    scale-next g.TO from known.args.index
+      (λ k. low g.TO (take k known.args.output.old) * from + known.args.digit)
+      known.args.output.old known.scale.output known.scale.i (known.scale.carry + v * from) known.i.result
+      known.carry.result known.carry-2.result known.scale-test.is known.i.is known.carry.is known.carry-2.is step
+
+pub digits-push-grow-init {𝓁} : digits-push-grow-init-goal {𝓁}
+digits-push-grow-init g known =
+    let done : known.scale.i ≡ known.args.index = omega only (known.scale-test.is, known.scale.invariant.0) in
+    let n = low g.TO (take known.args.index known.args.output.old) * known.args.from + known.args.digit in
+    subst
+      (λ i. (known.args.index ≤ length known.args.output.old)
+        × Carried g.TO (low g.TO (take i known.args.output.old) * known.args.from + known.args.digit)
+            known.scale.output i known.scale.carry
+        × (drop i known.scale.output ≡ drop i known.args.output.old)
+        × (0 < known.args.index → g.TO ^ (known.args.index - 1) ≤ n))
+      done
+      ( known.requires.held.0
+      , known.scale.invariant.2
+      , known.scale.invariant.3
+      , start-reach g.TO known.args.index known.args.from known.args.digit known.args.output.old
+          known.requires.bases.0 known.requires.held.0 known.requires.bases.2 known.requires.held.1 )
+
+pub digits-push-grow-preserved {𝓁} : digits-push-grow-preserved-goal {𝓁}
+digits-push-grow-preserved g known =
+    let lengths = known.grow.output-keeps_length ∙ known.scale.output-keeps_length in
+    let room : known.grow.next < length known.args.output.old =
+      omega only (known.grow.invariant.0, known.if-next-len.is, known.len.ensures.value, lengths) in
+    grow-next g.TO (low g.TO (take known.args.index known.args.output.old) * known.args.from + known.args.digit)
+      known.args.output.old known.grow.output known.grow.next known.grow.carry known.next.result known.carry.result
+      room known.next.is known.carry.is
+      (grow-step g.TO (low g.TO (take known.args.index known.args.output.old) * known.args.from + known.args.digit)
+        known.args.output.old known.grow.output known.grow.next known.grow.carry known.requires.bases.0 lengths
+        room known.grow-test.is known.grow.invariant.1 known.grow.invariant.2)
+
+pub digits-push-returns-then-next-len {𝓁} : digits-push-returns-then-next-len-goal {𝓁}
+digits-push-returns-then-next-len g known =
+    no-room g.TO (low g.TO (take known.args.index known.args.output.old) * known.args.from + known.args.digit)
+      known.args.output.old known.args.output.new known.grow.output known.grow.next known.grow.carry
+      known.requires.bases.0
+      (known.if-next-len.is ∙ known.len.ensures.value ∙ known.grow.output-keeps_length
+        ∙ known.scale.output-keeps_length)
+      known.grow-test.is known.grow.invariant.1
+
+pub digits-push-returns {𝓁} : digits-push-returns-goal {𝓁}
+digits-push-returns g known =
+    let n = low g.TO (take known.args.index known.args.output.old) * known.args.from + known.args.digit in
+    subst (λ xs. Holds g.TO n known.args.output.old xs (some known.grow.next)) (sym known.end-output)
+      (grown g.TO n known.args.output.old known.grow.output known.grow.next known.grow.carry
+        known.requires.bases.0 (known.grow.output-keeps_length ∙ known.scale.output-keeps_length)
+        known.grow.invariant.0 (omega only (known.grow-test.is)) known.grow.invariant.1 known.grow.invariant.2
+        known.grow.invariant.3)
+
+pub digits-push_zeros-fill-preserved {𝓁} : digits-push_zeros-fill-preserved-goal {𝓁}
+digits-push_zeros-fill-preserved known =
+    let index = known.args.index in
+    let old = known.args.output.old in
+    let i = known.fill.i in
+    let next : known.i.result ≡ i + 1 = known.i.is in
+    let step =
+      filled old known.fill.output index i known.fill.invariant.0
+        (omega only (known.fill-test.is, known.fill.invariant.2)) known.fill.invariant.3 in
+    rw next
+      ( omega only (known.fill.invariant.0)
+      , omega only (known.fill-test.is)
+      , known.fill.invariant.2
+      , step )
+
+pub digits-push_zeros-fill-init {𝓁} : digits-push_zeros-fill-init-goal {𝓁}
+digits-push_zeros-fill-init known =
+    ( omega
+    , omega only (known.end.is)
+    , omega only (known.end.is, known.if-len-count.is, known.len.ensures.value, known.requires)
+    , filled-none known.args.output.old known.args.index )
+
+pub digits-leading-count-preserved {𝓁} : digits-leading-count-preserved-goal {𝓁}
+digits-leading-count-preserved known =
+    rw known.i.is
+      ( omega only (at_bound known.args.items.now known.count.i known.element-items.is)
+      , leading-next known.args.x known.args.items.now known.count.i known.element-items.is known.if-items-x.is
+          known.count.invariant.1 )
+
+pub digits-leading-returns-then-items-x {𝓁} : digits-leading-returns-then-items-x-goal {𝓁}
+digits-leading-returns-then-items-x known =
+    leading-ends known.args.x known.args.items.now known.count.i known.element-items.is known.if-items-x.is
+      known.count.invariant.1
+
+-- ---- Encoding
+
+pub encode-gather-bytes-preserved {𝓁} : encode-gather-bytes-preserved-goal {𝓁}
+encode-gather-bytes-preserved known =
+    byte-in known.args.input.now known.args.start known.bytes.i known.bytes.digit known.bytes.from
+      known.element-input.value known.digit.result known.from.result known.i.result
+      (at_bound known.args.input.now known.bytes.i known.element-input.is) known.element-input.is
+      known.ranges-input.value known.if-from-le281474976710656.is known.digit.is known.from.is known.i.is
+      known.bytes.invariant
+
+pub encode-text_digits-push-requires-clause-held {𝓁} : encode-text_digits-push-requires-clause-held-goal {𝓁}
+encode-text_digits-push-requires-clause-held known =
+    held-digits 58 (number 256 (take known.groups.i known.args.input.now)) known.groups.index known.args.output.old
+      known.groups.output (omega) known.groups.output-keeps_length known.groups.invariant.1
+
+pub encode-text_digits-groups-preserved {𝓁} : encode-text_digits-groups-preserved-goal {𝓁}
+encode-text_digits-groups-preserved known =
+    let taken = known.gather-digit.ensures.value in
+    ( taken.1
+    , held-on 58 (number 256 (take known.groups.i known.args.input.now))
+        (number 256 (take known.gather-digit.result.2 known.args.input.now)) known.groups.index
+        known.gather-digit.result.0 known.gather-digit.result.1 known.args.output.old known.groups.output
+        known.borrow-push.new (some known.in-Some.field-0) omega known.groups.output-keeps_length taken.2 taken.4
+        known.groups.invariant.1
+        (subst
+          (Holds 58
+            (low 58 (take known.groups.index known.groups.output) * known.gather-digit.result.1
+              + known.gather-digit.result.0) known.groups.output known.borrow-push.new)
+          known.in-Some.is known.push.ensures.value) )
+
+pub encode-text_digits-returns-in-None {𝓁} : encode-text_digits-returns-in-None-goal {𝓁}
+encode-text_digits-returns-in-None known =
+    let taken = known.gather-digit.ensures.value in
+    let short =
+      held-on 58 (number 256 (take known.groups.i known.args.input.now))
+        (number 256 (take known.gather-digit.result.2 known.args.input.now)) known.groups.index
+        known.gather-digit.result.0 known.gather-digit.result.1 known.args.output.old known.groups.output
+        known.borrow-push.new none omega known.groups.output-keeps_length taken.2 taken.4 known.groups.invariant.1
+        (subst
+          (Holds 58
+            (low 58 (take known.groups.index known.groups.output) * known.gather-digit.result.1
+              + known.gather-digit.result.0) known.groups.output known.borrow-push.new)
+          known.in-None.is known.push.ensures.value) in
+    omega only (short,
+      longer 58 (number 256 (take known.gather-digit.result.2 known.args.input.now)) (number 256 known.args.input.now)
+        omega (number-take 256 known.gather-digit.result.2 known.args.input.now omega))
+
+pub encode-text_digits-returns {𝓁} : encode-text_digits-returns-goal {𝓁}
+encode-text_digits-returns known =
+    let all : take known.groups.i known.args.input.now ≡ known.args.input.now =
+      take_of_length-le known.args.input.now (omega only (known.groups-test.is, known.len.ensures.value)) in
+    subst (λ xs. Holds 58 (number 256 xs) known.args.output.old known.args.output.new (some known.groups.index)) all
+      (subst
+        (λ out. Holds 58 (number 256 (take known.groups.i known.args.input.now)) known.args.output.old out
+          (some known.groups.index))
+        (sym known.end-output) known.groups.invariant.1)
+
+-- ---- Decoding
+
+pub decode-gather-characters-preserved {𝓁} : decode-gather-characters-preserved-goal {𝓁}
+decode-gather-characters-preserved known =
+    subst
+      (λ alphabet. Gathering alphabet known.args.input.now known.args.start known.i.result known.digit.result
+        known.from.result)
+      (sym known.fields_of-alpha.is)
+      (character-in known.fields_of-alpha.encode known.fields_of-alpha.decode known.args.input.now known.args.start
+        known.characters.i known.characters.digit known.characters.from known.element-input.value
+        known.element-alpha-decode.value known.digit.result known.from.result known.i.result
+        known.ranges-fields_of-alpha.alpha-encode-length known.invariant_of-alpha.table known.element-input.is
+        known.if-c-gt127.is known.element-alpha-decode.is known.if-value-eq255.is
+        known.if-from-le128063081718016.is known.digit.is
+        known.from.is known.i.is
+        (subst
+          (λ alphabet. Gathering alphabet known.args.input.now known.args.start known.characters.i
+            known.characters.digit known.characters.from)
+          known.fields_of-alpha.is known.characters.invariant))
+
+pub decode-gather-returns {𝓁} : decode-gather-returns-goal {𝓁}
+decode-gather-returns known =
+    let text = known.args.input.now in
+    let start = known.args.start in
+    let encode = known.fields_of-alpha.encode in
+    let size = known.ranges-fields_of-alpha.alpha-encode-length in
+    let same : known.args.alpha.now ≡ encode = known.fields_of-alpha.is in
+    let ends : known.characters.i ≡ start → place (get_or text start 0) encode ≡ none =
+      elim known.after-characters.branch [
+        | inl way ↦
+          ends-ascii encode text start known.characters.i way.element-input.value known.invariant_of-alpha.valid
+            way.element-input.is way.if-c-gt127.is
+        | inr (inl way) ↦
+          ends-table encode known.fields_of-alpha.decode text start known.characters.i way.element-input.value
+            way.element-alpha-decode.value size known.invariant_of-alpha.table way.element-input.is
+            way.if-c-gt127.is way.element-alpha-decode.is way.if-value-eq255.is
+        | inr (inr way) ↦ λ here.
+          elim way.not-then-i-len.branch [
+            | inl over ↦
+              absurd (omega only (over.if-i-len.is, known.len.ensures.value, known.requires, here))
+            | inr over ↦ absurd (omega only (over.if-from-le128063081718016.is, known.characters.invariant.6 here))
+          ]
+      ] in
+    gathered known.args.alpha.now text start known.characters.i known.characters.digit known.characters.from
+      (λ here. ap (place (get_or text start 0)) same ∙ ends here) known.characters.invariant
+
+pub decode-byte_digits-push-requires-clause-held {𝓁} : decode-byte_digits-push-requires-clause-held-goal {𝓁}
+decode-byte_digits-push-requires-clause-held known =
+    held-digits 256 (read_to known.args.alpha.now known.args.input.now known.groups.i) known.groups.index
+      known.args.output.old known.groups.output omega known.groups.output-keeps_length known.groups.invariant.2
+
+pub decode-byte_digits-groups-preserved {𝓁} : decode-byte_digits-groups-preserved-goal {𝓁}
+decode-byte_digits-groups-preserved known =
+    let taken = known.gather-digit.ensures.value in
+    ( taken.1
+    , taken.5 known.groups.invariant.1
+    , held-on 256 (read_to known.args.alpha.now known.args.input.now known.groups.i)
+        (read_to known.args.alpha.now known.args.input.now known.gather-digit.result.2) known.groups.index
+        known.gather-digit.result.0 known.gather-digit.result.1 known.args.output.old known.groups.output
+        known.borrow-push.new (some known.in-Some.field-0) omega known.groups.output-keeps_length taken.2 taken.4
+        known.groups.invariant.2
+        (subst
+          (Holds 256
+            (low 256 (take known.groups.index known.groups.output) * known.gather-digit.result.1
+              + known.gather-digit.result.0) known.groups.output known.borrow-push.new)
+          known.in-Some.is known.push.ensures.value) )
+
+pub decode-byte_digits-returns-in-None {𝓁} : decode-byte_digits-returns-in-None-goal {𝓁}
+decode-byte_digits-returns-in-None known =
+    let taken = known.gather-digit.ensures.value in
+    inl
+      ( known.gather-digit.result.2
+      , taken.5 known.groups.invariant.1
+      , held-on 256 (read_to known.args.alpha.now known.args.input.now known.groups.i)
+          (read_to known.args.alpha.now known.args.input.now known.gather-digit.result.2) known.groups.index
+          known.gather-digit.result.0 known.gather-digit.result.1 known.args.output.old known.groups.output
+          known.borrow-push.new none omega known.groups.output-keeps_length taken.2 taken.4
+          known.groups.invariant.2
+          (subst
+            (Holds 256
+              (low 256 (take known.groups.index known.groups.output) * known.gather-digit.result.1
+                + known.gather-digit.result.0) known.groups.output known.borrow-push.new)
+            known.in-None.is known.push.ensures.value)
+      , refl )
+
+pub decode-byte_digits-returns-then-end-i {𝓁} : decode-byte_digits-returns-then-end-i-goal {𝓁}
+decode-byte_digits-returns-then-end-i known =
+    let taken = known.gather-digit.ensures.value in
+    let i = known.groups.i in
+    let held = known.groups.invariant.2 in
+    let c : get_or known.args.input.now i 0 ≡ known.element-input.value =
+      at_is known.args.input.now i known.element-input.is in
+    let says : known.if-c-gt127.value ≡ refusal (get_or known.args.input.now i 0) i =
+      elim known.if-c-gt127.branch [
+        | inl way ↦
+          way.value-is ∙ refusal-high known.element-input.value i way.if-c-gt127.is
+            ∙ ap (λ k. refusal k i) (sym c)
+        | inr way ↦
+          way.value-is ∙ refusal-low known.element-input.value i way.if-c-gt127.is
+            ∙ ap (λ k. refusal k i) (sym c)
+      ] in
+    inr
+      ( i
+      , known.groups.invariant.1
+      , at_bound known.args.input.now i known.element-input.is
+      , omega only (held.0, held.1)
+      , taken.6 known.if-end-i.is
+      , says )
+
+pub decode-byte_digits-returns {𝓁} : decode-byte_digits-returns-goal {𝓁}
+decode-byte_digits-returns known =
+    let alphabet = known.args.alpha.now in
+    let text = known.args.input.now in
+    let all : length text ≤ known.groups.i = omega only (known.groups-test.is, known.len.ensures.value) in
+    ( good-all alphabet text known.groups.i all known.groups.invariant.1
+    , subst (λ n. Holds 256 n known.args.output.old known.args.output.new (some known.groups.index))
+        (read-all alphabet text known.groups.i all)
+        (subst
+          (λ out. Holds 256 (read_to alphabet text known.groups.i) known.args.output.old out
+            (some known.groups.index))
+          (sym known.end-output) known.groups.invariant.2) )
+
+-- ---- Characters for digits
+
+pub encode-translate-in_bounds-alpha-encode {𝓁} : encode-translate-in_bounds-alpha-encode-goal {𝓁}
+encode-translate-in_bounds-alpha-encode known =
+    below-at 58 known.args.text.old known.digits.i known.requires
+      (still (symbols known.args.alpha.now (take known.digits.i known.args.text.old)) known.args.text.old
+        known.digits.text known.digits.i
+        (symbol-size known.args.alpha.now known.args.text.old known.digits.i known.digits.invariant.0)
+        known.digits.invariant.1 known.element-text.is)
+
+pub encode-translate-digits-preserved {𝓁} : encode-translate-digits-preserved-goal {𝓁}
+encode-translate-digits-preserved known =
+    symbol-in known.args.alpha.now known.args.text.old known.digits.text known.digits.i known.element-text.value
+      known.element-alpha-encode.value known.i.result known.digits.invariant.0 known.digits.text-keeps_length
+      known.digits.invariant.1 known.element-text.is
+      (ap (λ xs. get_elem? xs known.element-text.value) known.fields_of-alpha.is ∙ known.element-alpha-encode.is)
+      known.i.is
+
+pub encode-translate-returns {𝓁} : encode-translate-returns-goal {𝓁}
+encode-translate-returns known =
+    symbols-all known.args.alpha.now known.args.text.old known.args.text.new known.digits.i
+      (omega only (known.digits-test.is, known.len.ensures.value, known.digits.text-keeps_length))
+      (known.end-text ∙ known.digits.invariant.1)
+
+-- ---- Alphabets
+
+pub alphabet-impl-Alphabet-new-loop-i-init {𝓁} : alphabet-impl-Alphabet-new-loop-i-init-goal {𝓁}
+alphabet-impl-Alphabet-new-loop-i-init known =
+    making-none known.args.base.now (replicate 58 0) (replicate 128 255) refl refl (length-replicate 58 0)
+      (length-replicate 128 255)
+
+pub alphabet-impl-Alphabet-new-returns-then-c-ge128 {𝓁} : alphabet-impl-Alphabet-new-returns-then-c-ge128-goal {𝓁}
+alphabet-impl-Alphabet-new-returns-then-c-ge128 known =
+    not-ascii known.args.base.now known.loop-i.encode known.loop-i.decode known.loop-i.i known.element-base.value
+      known.loop-i.invariant known.element-base.is known.if-c-ge128.is
+
+pub alphabet-impl-Alphabet-new-returns-then-first-ne255 {𝓁} :
+    alphabet-impl-Alphabet-new-returns-then-first-ne255-goal {𝓁}
+alphabet-impl-Alphabet-new-returns-then-first-ne255 known =
+    twice known.args.base.now known.loop-i.encode known.loop-i.decode known.loop-i.i known.element-base.value
+      known.element-decode.value known.loop-i.invariant known.element-base.is (omega only (known.if-c-ge128.is))
+      known.element-decode.is known.if-first-ne255.is
+
+pub alphabet-impl-Alphabet-new-loop-i-preserved {𝓁} : alphabet-impl-Alphabet-new-loop-i-preserved-goal {𝓁}
+alphabet-impl-Alphabet-new-loop-i-preserved known =
+    making-next known.args.base.now known.loop-i.encode known.loop-i.decode known.loop-i.i known.element-base.value
+      known.element-decode.value known.i.result known.loop-i.invariant known.loop-i-test.is known.element-base.is
+      (omega only (known.if-c-ge128.is)) known.element-decode.is known.if-first-ne255.is known.i.is
+
+pub alphabet-impl-Alphabet-new-invariant_of-result {𝓁} : alphabet-impl-Alphabet-new-invariant_of-result-goal {𝓁}
+alphabet-impl-Alphabet-new-invariant_of-result known =
+    let made =
+      made-all known.args.base.now known.loop-i.encode known.loop-i.decode known.loop-i.i known.ranges.base-length
+        known.loop-i.invariant known.loop-i-test.is in
+    record {
+      valid = ap (fault []) made.0 ∙ made.1;
+      table = λ c small. made.2 c small ∙ ap (λ xs. code xs c) (sym made.0);
+    }
+
+-- ---- Whole texts
+
+pub encode-encode_into-translate-requires {𝓁} : encode-encode_into-translate-requires-goal {𝓁}
+encode-encode_into-translate-requires known =
+    let done = encoded-laid known.args.input.now known.args.output.old known.borrow-text_digits.new
+      known.borrow-push_zeros.new known.in-Some.field-0 known.leading.result known.in-Some-push_zeros.field-0
+      known.borrow-text_digits.length
+      (subst (Holds 58 (number 256 known.args.input.now) known.args.output.old known.borrow-text_digits.new)
+        known.in-Some.is known.text_digits.ensures.value) known.leading.ensures.value
+      (subst (Pushed known.borrow-text_digits.new known.borrow-push_zeros.new known.in-Some.field-0
+        known.leading.result) known.in-Some-push_zeros.is known.push_zeros.ensures.value) in
+    subst (Below 58) (sym known.split_at_mut-text.ensures.front)
+      (digits-below known.args.input.now known.borrow-push_zeros.new known.in-Some-push_zeros.field-0 done.0
+        (below-reverse 58 (recode 256 58 known.args.input.now) (recode-below 256 58 known.args.input.now omega)))
+
+pub encode-encode_into-returns {𝓁} : encode-encode_into-returns-goal {𝓁}
+encode-encode_into-returns known =
+    let done = encoded-laid known.args.input.now known.args.output.old known.borrow-text_digits.new
+      known.borrow-push_zeros.new known.in-Some.field-0 known.leading.result known.in-Some-push_zeros.field-0
+      known.borrow-text_digits.length
+      (subst (Holds 58 (number 256 known.args.input.now) known.args.output.old known.borrow-text_digits.new)
+        known.in-Some.is known.text_digits.ensures.value) known.leading.ensures.value
+      (subst (Pushed known.borrow-text_digits.new known.borrow-push_zeros.new known.in-Some.field-0
+        known.leading.result) known.in-Some-push_zeros.is known.push_zeros.ensures.value) in
+    written-text known.args.alpha.now known.args.input.now known.args.output.old known.borrow-push_zeros.new
+      known.borrow-translate.new known.borrow-reverse.new known.args.output.new
+      known.in-Some-push_zeros.field-0 done
+      (known.translate.ensures.value ∙ ap (symbols known.args.alpha.now) known.split_at_mut-text.ensures.front)
+      known.reverse.ensures.value
+      (known.end-output ∙ known.split_at_mut-text.ensures.writes_back
+        ∙ ap (λ xs. xs ++ known.split_at_mut-text.result.1.new) known.end-text
+        ∙ ap (λ xs. known.borrow-reverse.new ++ xs)
+          (known.end-value-field-1 ∙ known.split_at_mut-text.ensures.rest))
+
+pub encode-encode_into-returns-in-None {𝓁} : encode-encode_into-returns-in-None-goal {𝓁}
+encode-encode_into-returns-in-None known =
+    text-small known.args.alpha.now known.args.input.now known.args.output.old known.args.output.new
+      (Err encode-Error.BufferTooSmall)
+      (no-digits 256 58 known.args.input.now known.args.output.old
+        (subst (Holds 58 (number 256 known.args.input.now) known.args.output.old known.borrow-text_digits.new)
+          known.in-None.is known.text_digits.ensures.value)) refl
+
+pub encode-encode_into-returns-in-None-2 {𝓁} : encode-encode_into-returns-in-None-2-goal {𝓁}
+encode-encode_into-returns-in-None-2 known =
+    text-small known.args.alpha.now known.args.input.now known.args.output.old known.args.output.new
+      (Err encode-Error.BufferTooSmall)
+      (no-zeros 256 58 known.in-Some.field-0 known.leading.result known.args.input.now known.args.output.old
+        known.borrow-text_digits.new known.borrow-text_digits.length
+        (subst (Holds 58 (number 256 known.args.input.now) known.args.output.old known.borrow-text_digits.new)
+          known.in-Some.is known.text_digits.ensures.value) known.leading.ensures.value
+        (subst (Pushed known.borrow-text_digits.new known.borrow-push_zeros.new known.in-Some.field-0
+          known.leading.result) known.in-None-push_zeros.is known.push_zeros.ensures.value)) refl
+
+pub encode-append-unreachable!abort-allowed {𝓁} : encode-append-unreachable!abort-allowed-goal {𝓁}
+encode-append-unreachable!abort-allowed known =
+    let rest : known.split_at_mut.result.1.old ≡ replicate known.most.result 0 =
+      known.split_at_mut.ensures.rest
+        ∙ ap (λ k. drop k known.as_mut_slice.result.old) known.len-original.ensures.value
+        ∙ ap (drop (length known.args.output.old))
+          (known.as_mut_slice.ensures.before ∙ known.extend_with_copies.ensures.value)
+        ∙ drop_left known.args.output.old (replicate known.most.result 0) in
+    let size : length known.split_at_mut.result.1.old ≡ known.most.result =
+      ap length rest ∙ length-replicate {A = ℕ} known.most.result 0 in
+    absurd
+      (never-small known.args.alpha.now known.args.input.now known.split_at_mut.result.1.old
+        known.borrow-encode_into.new known.in-Err.field-0
+        (each-below 256 known.args.input.now known.ranges.input-items)
+        (omega only (size, known.most.is, known.len.ensures.value, known.len-2.ensures.value))
+        (subst
+          (EncodedInto (encode known.args.alpha.now known.args.input.now) known.split_at_mut.result.1.old
+            known.borrow-encode_into.new) known.in-Err.is known.encode_into.ensures.value))
+
+pub encode-append-returns {𝓁} : encode-append-returns-goal {𝓁}
+encode-append-returns known =
+    text-behind (encode known.args.alpha.now known.args.input.now) known.args.output.old
+      known.split_at_mut.result.1.old known.borrow-encode_into.new known.args.output.new known.in-Ok.field-0
+      (subst
+        (EncodedInto (encode known.args.alpha.now known.args.input.now) known.split_at_mut.result.1.old
+          known.borrow-encode_into.new) known.in-Ok.is known.encode_into.ensures.value)
+      (known.truncate.ensures.keeps
+        ∙ ap (λ k. take (k + known.in-Ok.field-0) known.borrow-as_mut_slice.new) known.len-original.ensures.value
+        ∙ ap (take (length known.args.output.old + known.in-Ok.field-0))
+          (known.as_mut_slice.ensures.after ∙ known.end-value-2 ∙ known.split_at_mut.ensures.writes_back
+            ∙ ap (λ xs. xs ++ known.split_at_mut.result.1.new)
+              (known.end-value.0
+                ∙ behind-front known.args.output.old known.borrow-extend_with_copies.new
+                  known.as_mut_slice.result.old known.split_at_mut.result.0.old (replicate known.most.result 0)
+                  known.len-original.result known.extend_with_copies.ensures.value
+                  known.as_mut_slice.ensures.before known.split_at_mut.ensures.front
+                  known.len-original.ensures.value)
+            ∙ ap (λ xs. known.args.output.old ++ xs) known.end-value.1.0))
+
+pub encode-to_string-unreachable!abort-allowed {𝓁} : encode-to_string-unreachable!abort-allowed-goal {𝓁}
+encode-to_string-unreachable!abort-allowed known =
+    let alphabet = known.args.alpha.now in
+    let bytes = known.args.input.now in
+    let text : IsUtf8 (encode alphabet bytes) =
+      utf8_of_ascii (encode alphabet bytes)
+        (text-ascii alphabet (recode 256 58 bytes) known.characters.ensures.value.1
+          (alphabet-valid alphabet known.characters.ensures.value.2) (recode-below 256 58 bytes omega)) in
+    absurd
+      (subst (λ r. elim r [
+          | Ok text ↦ IsUtf8 known.to_vec.result × (text ≡ known.to_vec.result)
+          | Err _ ↦ ¬ (IsUtf8 known.to_vec.result)
+        ]) known.in-Err.is
+        known.from_utf8.ensures.value (subst IsUtf8 (sym known.to_vec.ensures.value) text))
+
+pub encode-signed-returns-in-Disabled {𝓁} : encode-signed-returns-in-Disabled-goal {𝓁}
+encode-signed-returns-in-Disabled known =
+    let input = known.args.input.now in
+    let added : known.borrow-extend_from_slice.new ≡ known.after-match-check.bytes ++ input = grind auto in
+    let nothing : known.after-match-check.bytes ≡ [] =
+      elim known.after-match-check.branch [
+        | inl way ↦ absurd (grind only (way.in-Enabled.is, known.in-Disabled-check.is))
+        | inr (inl way) ↦ absurd (grind only (way.in-CB58.is, known.in-Disabled-check.is))
+        | inr (inr way) ↦ way.bytes-is ∙ known.with_capacity-bytes.ensures.value
+      ] in
+    added ∙ ap (λ xs. xs ++ input) nothing ∙ sym (plain known.args.check input known.in-Disabled-check.is)
+
+-- ---- The builders
+
+pub encode-impl-EncodeBuilder-a-I-into_string-returns {𝓁} :
+    ⦃string-read : string-String-read-Hidden {𝓁}⦄ → encode-impl-EncodeBuilder-a-I-into_string-returns-goal {𝓁}
+encode-impl-EncodeBuilder-a-I-into_string-returns g known =
+    let alphabet = known.args.self.alpha.now in
+    elim known.match-check.branch [
+      | inl way ↦
+        ( way.as_ref.result.now
+        , way.as_ref.ensures.value
+        , way.value-is ∙ way.to_string.ensures.value
+          ∙ ap (encode alphabet) (sym (plain known.args.self.check way.as_ref.result.now way.in-Disabled.is)) )
+      | inr way ↦
+        ( way.as_ref-in_default.result.now
+        , way.as_ref-in_default.ensures.value
+        , way.value-is ∙ way.to_string-in_default.ensures.value
+          ∙ ap (encode alphabet) (way.deref.ensures.value ∙ way.signed.ensures.value) )
+    ]
+
+pub encode-impl-EncodeBuilder-a-I-into_vec-returns {𝓁} : encode-impl-EncodeBuilder-a-I-into_vec-returns-goal {𝓁}
+encode-impl-EncodeBuilder-a-I-into_vec-returns g known =
+    let alphabet = known.args.self.alpha.now in
+    elim known.match-check.branch [
+      | inl way ↦
+        ( way.as_ref.result.now
+        , way.as_ref.ensures.value
+        , way.value-is ∙ way.to_vec.ensures.value
+          ∙ ap (encode alphabet) (sym (plain known.args.self.check way.as_ref.result.now way.in-Disabled.is)) )
+      | inr way ↦
+        ( way.as_ref-in_default.result.now
+        , way.as_ref-in_default.ensures.value
+        , way.value-is ∙ way.to_vec-in_default.ensures.value
+          ∙ ap (encode alphabet) (way.deref.ensures.value ∙ way.signed.ensures.value) )
+    ]
+
+pub encode-impl-EncodeBuilder-a-I-onto-returns {𝓁} : encode-impl-EncodeBuilder-a-I-onto-returns-goal {𝓁}
+encode-impl-EncodeBuilder-a-I-onto-returns g known =
+    let alphabet = known.args.self.alpha.now in
+    let check = known.args.self.check in
+    elim known.match-check.branch [
+      | inl way ↦
+        ( way.as_ref.result.now
+        , way.as_ref.ensures.value
+        , subst (g.T-EncodeTarget.takes known.args.output (encode alphabet (checked check way.as_ref.result.now)))
+            (sym way.value-is)
+            (subst (λ xs. g.T-EncodeTarget.takes known.args.output (encode alphabet xs) way.encode_with.result)
+              (sym (plain check way.as_ref.result.now way.in-Disabled.is)) way.encode_with.ensures.value) )
+      | inr way ↦
+        ( way.as_ref-in_default.result.now
+        , way.as_ref-in_default.ensures.value
+        , subst
+            (g.T-EncodeTarget.takes known.args.output
+              (encode alphabet (checked check way.as_ref-in_default.result.now)))
+            (sym way.value-is)
+            (subst
+              (λ xs. g.T-EncodeTarget.takes known.args.output (encode alphabet xs) way.encode_with-in_default.result)
+              (way.deref.ensures.value ∙ way.signed.ensures.value) way.encode_with-in_default.ensures.value) )
+    ]
+
+-- ---- Decoding into a buffer
+
+pub decode-read_into-returns-in-Err {𝓁} : decode-read_into-returns-in-Err-goal {𝓁}
+decode-read_into-returns-in-Err known =
+    digits-failed known.args.alpha.now known.args.input.now known.args.output.old known.args.output.new
+      known.borrow-byte_digits.new known.in-Err.field-0
+      (subst (ReadDigits known.args.alpha.now known.args.input.now known.args.output.old known.borrow-byte_digits.new)
+        known.in-Err.is known.byte_digits.ensures.value)
+
+pub decode-read_into-returns-in-None {𝓁} : decode-read_into-returns-in-None-goal {𝓁}
+decode-read_into-returns-in-None known =
+    let alphabet = known.args.alpha.now in
+    let text = known.args.input.now in
+    let read = subst (ReadDigits alphabet text known.args.output.old known.borrow-byte_digits.new) known.in-Ok.is
+      known.byte_digits.ensures.value in
+    let count = first-count alphabet known.fields_of-alpha.encode text known.element-alpha-encode.value
+      known.leading.result known.fields_of-alpha.is known.ranges-fields_of-alpha.alpha-encode-length read.0
+      known.element-alpha-encode.is known.leading.ensures.value in
+    into-err alphabet text known.args.output.old known.args.output.new (Err decode-Error.BufferTooSmall)
+      decode-Error.BufferTooSmall
+      (good-small alphabet text (length known.args.output.old) read.0
+        (no-zeros 58 256 known.in-Ok.field-0 known.leading.result (values alphabet text) known.args.output.old
+          known.borrow-byte_digits.new known.borrow-byte_digits.length read.1 count
+          (subst (Pushed known.borrow-byte_digits.new known.borrow-push_zeros.new known.in-Ok.field-0
+            known.leading.result) known.in-None.is known.push_zeros.ensures.value))) refl
+
+pub decode-read_into-returns {𝓁} : decode-read_into-returns-goal {𝓁}
+decode-read_into-returns known =
+    let alphabet = known.args.alpha.now in
+    let text = known.args.input.now in
+    let read = subst (ReadDigits alphabet text known.args.output.old known.borrow-byte_digits.new) known.in-Ok.is
+      known.byte_digits.ensures.value in
+    let count = first-count alphabet known.fields_of-alpha.encode text known.element-alpha-encode.value
+      known.leading.result known.fields_of-alpha.is known.ranges-fields_of-alpha.alpha-encode-length read.0
+      known.element-alpha-encode.is known.leading.ensures.value in
+    let done = laid 58 256 known.in-Ok.field-0 known.leading.result known.in-Some.field-0 (values alphabet text)
+      known.args.output.old known.borrow-byte_digits.new known.borrow-push_zeros.new
+      known.borrow-byte_digits.length read.1 count
+      (subst (Pushed known.borrow-byte_digits.new known.borrow-push_zeros.new known.in-Ok.field-0
+        known.leading.result) known.in-Some.is known.push_zeros.ensures.value) in
+    written-bytes alphabet text known.args.output.old known.borrow-push_zeros.new known.borrow-reverse.new
+      known.args.output.new known.in-Some.field-0 read.0 done
+      (known.reverse.ensures.value ∙ ap reverse known.split_at_mut.ensures.front)
+      (known.end-output ∙ known.split_at_mut.ensures.writes_back
+        ∙ ap (λ xs. xs ++ known.split_at_mut.result.1.new) known.end-value.0
+        ∙ ap (λ xs. known.borrow-reverse.new ++ xs) (known.end-value.1.0 ∙ known.split_at_mut.ensures.rest))
+
+pub decode-decode_into-returns {𝓁} : decode-decode_into-returns-goal {𝓁}
+decode-decode_into-returns known =
+    verified known.args.alpha.now known.args.input.now known.args.output.old known.borrow-read_into.new
+      known.split_at_mut.result.0.old known.args.output.new known.args.check known.in-Ok.field-0
+      known.verify.result
+      (subst (ReadInto known.args.alpha.now known.args.input.now known.args.output.old known.borrow-read_into.new)
+        known.in-Ok.is known.read_into.ensures.value)
+      known.split_at_mut.ensures.front known.verify.ensures.value
+      (known.end-output ∙ known.split_at_mut.ensures.writes_back
+        ∙ ap (λ xs. xs ++ known.split_at_mut.result.1.new) (known.end-value.0 ∙ known.split_at_mut.ensures.front)
+        ∙ ap (λ xs. take known.in-Ok.field-0 known.borrow-read_into.new ++ xs)
+          (known.end-value.1.0 ∙ known.split_at_mut.ensures.rest)
+        ∙ take-append-drop known.in-Ok.field-0 known.borrow-read_into.new)
+
+pub decode-append-returns {𝓁} : decode-append-returns-goal {𝓁}
+decode-append-returns known =
+    let alphabet = known.args.alpha.now in
+    let text = known.args.input.now in
+    let old = known.args.output.old in
+    let rest = known.split_at_mut.result.1.old in
+    let new = known.borrow-decode_into.new in
+    let rest-is : rest ≡ replicate known.len.result 0 =
+      known.split_at_mut.ensures.rest
+        ∙ ap (λ k. drop k known.as_mut_slice.result.old) known.len-original.ensures.value
+        ∙ ap (drop (length old)) (known.as_mut_slice.ensures.before ∙ known.extend_with_copies.ensures.value)
+        ∙ drop_left old (replicate known.len.result 0) in
+    let room : length text ≤ length rest =
+      omega only (ap length rest-is ∙ length-replicate {A = ℕ} known.len.result 0, known.len.ensures.value) in
+    let last : (k : ℕ) → known.match-result.len ≡ k → known.args.output.new ≡ take (length old + k) (old ++ new) =
+      λ k is.
+        known.truncate.ensures.keeps
+          ∙ ap (λ n. take (n + known.match-result.len) known.borrow-as_mut_slice.new) known.len-original.ensures.value
+          ∙ ap (λ n. take (length old + n) known.borrow-as_mut_slice.new) is
+          ∙ ap (take (length old + k))
+            (known.as_mut_slice.ensures.after ∙ known.end-value-2 ∙ known.split_at_mut.ensures.writes_back
+              ∙ ap (λ xs. xs ++ known.split_at_mut.result.1.new)
+                (known.end-value.0
+                  ∙ behind-front old known.borrow-extend_with_copies.new known.as_mut_slice.result.old
+                    known.split_at_mut.result.0.old (replicate known.len.result 0) known.len-original.result
+                    known.extend_with_copies.ensures.value known.as_mut_slice.ensures.before
+                    known.split_at_mut.ensures.front known.len-original.ensures.value)
+              ∙ ap (λ xs. old ++ xs) known.end-value.1.0) in
+    let size = known.characters.ensures.value.1 in
+    elim known.match-result.branch [
+      | inl way ↦
+        subst (DecodedOnto alphabet known.args.check text old known.args.output.new) (sym way.in-Ok.is)
+          (onto-ok alphabet text old rest new known.args.output.new known.args.check way.in-Ok.field-0 size room
+            (subst (DecodedInto alphabet known.args.check text rest new) way.in-Ok.is
+              known.decode_into-result.ensures.value) (last way.in-Ok.field-0 way.len-is))
+      | inr way ↦
+        subst (DecodedOnto alphabet known.args.check text old known.args.output.new) (sym way.in-Err.is)
+          (onto-err alphabet text old rest new known.args.output.new known.args.check way.in-Err.field-0 size room
+            (subst (DecodedInto alphabet known.args.check text rest new) way.in-Err.is
+              known.decode_into-result.ensures.value) (last 0 way.len-is))
+    ]
+
+-- ---- The checksum
+
+pub decode-verify-returns-then-checksum-back {𝓁} : decode-verify-returns-then-checksum-back-goal {𝓁}
+decode-verify-returns-then-checksum-back known =
+    let bytes = known.args.bytes.now in
+    let wanted : (v : Option ℕ) × Checks known.args.check v =
+      elim known.match-check.branch [
+        | inl way ↦ (way.in-Enabled.field-0, inl way.in-Enabled.is)
+        | inr way ↦ (way.in-CB58.field-0, inr way.in-CB58.is)
+      ] in
+    let long : 4 ≤ length bytes = omega only (known.if-len-lt4.is, known.len-2.ensures.value) in
+    let less : known.len.result ≡ length bytes - 4 =
+      known.len.is ∙ ap (λ k. k - 4) known.len-3.ensures.value in
+    let back = backs bytes known.split_at-front.result.1.now known.len.result known.element-back.value
+      known.element-back-2.value known.element-back-3.value known.element-back-4.value long less
+      known.split_at-front.ensures.rest known.element-back.is known.element-back-2.is known.element-back-3.is
+      known.element-back-4.is in
+    let sum = sums known.args.check bytes known.split_at-front.result.0.now known.checksum_of-checksum.result
+      known.len.result less known.split_at-front.ensures.front known.checksum_of-checksum.ensures.value in
+    let head = at_is known.checksum_of-checksum.result 0 known.element-checksum.is in
+    let test = differs known.checksum_of-checksum.result known.element-back.value known.element-back-2.value
+      known.element-back-3.value known.element-back-4.value known.checksum_of-checksum.range-length
+      (elim known.after-if-checksum-back-2.branch [
+        | inl (record { after-if-checksum-back-3 = one }) ↦
+          elim one.branch [
+            | inl two ↦
+              elim two.after-if-checksum-back-4.branch [
+                | inl three ↦ inl (inl (λ same. three.if-checksum-back.is (sym head ∙ same)))
+                | inr three ↦
+                  inl (inr (λ same. three.if-checksum-back-else-checksum-back.is
+                    (sym (at_is known.checksum_of-checksum.result 1 three.element-checksum-2.is) ∙ same)))
+              ]
+            | inr two ↦
+              inr (inl (λ same. two.if-checksum-back-else-checksum-back-2.is
+                (sym (at_is known.checksum_of-checksum.result 2 two.element-checksum-3.is) ∙ same)))
+          ]
+        | inr one ↦
+          inr (inr (λ same. one.if-checksum-back-else-checksum-back-3.is
+            (sym (at_is known.checksum_of-checksum.result 3 one.element-checksum-4.is) ∙ same)))
+      ]) in
+    subst (λ r. Counted r (Err (decode-Error.InvalidChecksum known.checksum_of-checksum.result
+        [ known.element-back.value, known.element-back-2.value, known.element-back-3.value,
+          known.element-back-4.value ]))) (sym (check-strips known.args.check wanted.0 bytes wanted.1))
+      (wrong-sum known.args.check bytes known.checksum_of-checksum.result _ long sum back test)
+
+pub decode-verify-returns-then-bytes-expected_ver {𝓁} : decode-verify-returns-then-bytes-expected_ver-goal {𝓁}
+decode-verify-returns-then-bytes-expected_ver known =
+    let bytes = known.args.bytes.now in
+    let wanted : (v : Option ℕ) × Checks known.args.check v × (known.match-check.wanted ≡ v) =
+      elim known.match-check.branch [
+        | inl way ↦ (way.in-Enabled.field-0, inl way.in-Enabled.is, way.wanted-is)
+        | inr way ↦ (way.in-CB58.field-0, inr way.in-CB58.is, way.wanted-is)
+      ] in
+    let long : 4 ≤ length bytes = omega only (known.if-len-lt4.is, known.len-2.ensures.value) in
+    let less : known.len.result ≡ length bytes - 4 =
+      known.len.is ∙ ap (λ k. k - 4) known.len-3.ensures.value in
+    let back = backs bytes known.split_at-front.result.1.now known.len.result known.element-back.value
+      known.element-back-2.value known.element-back-3.value known.element-back-4.value long less
+      known.split_at-front.ensures.rest known.element-back.is known.element-back-2.is known.element-back-3.is
+      known.element-back-4.is in
+    let sum = sums known.args.check bytes known.split_at-front.result.0.now known.checksum_of-checksum.result
+      known.len.result less known.split_at-front.ensures.front known.checksum_of-checksum.ensures.value in
+    let test = agrees known.checksum_of-checksum.result known.element-back.value known.element-back-2.value
+      known.element-back-3.value known.element-back-4.value known.checksum_of-checksum.range-length
+      (known.element-checksum.is ∙ ap some known.if-checksum-back.is)
+      (known.element-checksum-2.is ∙ ap some known.if-checksum-back-else-checksum-back.is)
+      (known.element-checksum-3.is ∙ ap some known.if-checksum-back-else-checksum-back-2.is)
+      (known.element-checksum-4.is ∙ ap some known.if-checksum-back-else-checksum-back-3.is) in
+    let first = at_is bytes 0 known.element-bytes.is in
+    subst (λ r. Counted r
+        (Err (decode-Error.InvalidVersion known.element-bytes.value known.in-Some.field-0)))
+      (sym (check-strips known.args.check wanted.0 bytes wanted.1))
+      (wrong-version known.args.check bytes known.checksum_of-checksum.result _ known.element-bytes.value
+        known.in-Some.field-0 long sum back test
+        (check-version known.args.check wanted.0 wanted.1 ∙ sym wanted.2 ∙ known.in-Some.is) first
+        known.if-bytes-expected_ver.is)
+
+pub decode-verify-returns {𝓁} : decode-verify-returns-goal {𝓁}
+decode-verify-returns known =
+    let bytes = known.args.bytes.now in
+    let wanted : (v : Option ℕ) × Checks known.args.check v × (known.match-check.wanted ≡ v) =
+      elim known.match-check.branch [
+        | inl way ↦ (way.in-Enabled.field-0, inl way.in-Enabled.is, way.wanted-is)
+        | inr way ↦ (way.in-CB58.field-0, inr way.in-CB58.is, way.wanted-is)
+      ] in
+    let long : 4 ≤ length bytes = omega only (known.if-len-lt4.is, known.len-2.ensures.value) in
+    let less : known.len.result ≡ length bytes - 4 =
+      known.len.is ∙ ap (λ k. k - 4) known.len-3.ensures.value in
+    let back = backs bytes known.split_at-front.result.1.now known.len.result known.element-back.value
+      known.element-back-2.value known.element-back-3.value known.element-back-4.value long less
+      known.split_at-front.ensures.rest known.element-back.is known.element-back-2.is known.element-back-3.is
+      known.element-back-4.is in
+    let sum = sums known.args.check bytes known.split_at-front.result.0.now known.checksum_of-checksum.result
+      known.len.result less known.split_at-front.ensures.front known.checksum_of-checksum.ensures.value in
+    let test = agrees known.checksum_of-checksum.result known.element-back.value known.element-back-2.value
+      known.element-back-3.value known.element-back-4.value known.checksum_of-checksum.range-length
+      (known.element-checksum.is ∙ ap some known.if-checksum-back.is)
+      (known.element-checksum-2.is ∙ ap some known.if-checksum-back-else-checksum-back.is)
+      (known.element-checksum-3.is ∙ ap some known.if-checksum-back-else-checksum-back-2.is)
+      (known.element-checksum-4.is ∙ ap some known.if-checksum-back-else-checksum-back-3.is) in
+    let version-is = check-version known.args.check wanted.0 wanted.1 ∙ sym wanted.2 in
+    subst (λ r. Counted r (Ok known.len.result)) (sym (check-strips known.args.check wanted.0 bytes wanted.1))
+      (right-sum known.args.check bytes known.checksum_of-checksum.result _ known.len.result long less sum back test
+        (elim known.after-match-wanted.branch [
+          | inl way ↦
+            inl
+              ( way.in-Some.field-0
+              , version-is ∙ way.in-Some.is
+              , at_is bytes 0 way.element-bytes.is ∙ way.if-bytes-expected_ver.is )
+          | inr way ↦ inr (version-is ∙ way.in-None.is)
+        ]))

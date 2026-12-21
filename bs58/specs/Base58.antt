@@ -1,0 +1,248 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Base58, as Bitcoin writes addresses and as the Rust crate `bs58` reads and writes it.
+--
+-- A byte is a number below 256, and a text is the list of its bytes. The bytes are one large number, with
+-- the highest byte first. The text is that number's digits in base 58, with the alphabet's first character
+-- once more for each zero byte at the front. This file is all that a reader has to compare with the crate's
+-- documentation. Nothing here is written the way the code works: the code keeps the lowest digit first, and
+-- changes a buffer in place.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from Rattle.bs58.types use CB58, Check, Disabled, Enabled, alphabet-Error, decode-Error, encode-Error
+from Rattle.sha256.specs use sha256
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_or, length, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, reverse, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Numbers and digits
+
+-- The number that digits write in a base, with the highest digit first.
+abbrev pub number : (base : ℕ) → List ℕ → ℕ
+number base [] = 0
+number base (digit ∷ rest) = digit * base ^ length rest + number base rest
+
+-- The digits of a number, with the lowest first, and none for 0. `steps` only has to be large enough: the
+-- number itself is.
+abbrev pub lowest_first : (base steps n : ℕ) → List ℕ
+lowest_first base zero n = []
+lowest_first base (suc steps) n = cond (eqb n 0) [] (n % base ∷ lowest_first base steps (n / base))
+
+-- The same with the highest digit first, which is never 0.
+abbrev pub digits : (base n : ℕ) → List ℕ
+digits base n = reverse (lowest_first base n n)
+
+-- How many of `x` stand at the front.
+abbrev pub leading : (x : ℕ) → List ℕ → ℕ
+leading x [] = 0
+leading x (y ∷ rest) = cond (eqb y x) (suc (leading x rest)) 0
+
+-- Digits in one base become digits in another. The number is the same, and so is the count of zeros at
+-- the front, which a number alone would lose.
+abbrev pub recode : (from to : ℕ) → List ℕ → List ℕ
+recode from to items = replicate (leading 0 items) 0 ++ digits to (number from items)
+
+-- ---- Alphabets
+
+-- An alphabet is the list of its 58 characters, and a digit's character is the one at its place.
+abbrev pub symbol : (alphabet : List ℕ) (digit : ℕ) → ℕ
+symbol alphabet digit = get_or alphabet digit 0
+
+abbrev pub symbols : (alphabet : List ℕ) → List ℕ → List ℕ
+symbols alphabet = map (symbol alphabet)
+
+-- The place where a character stands first.
+abbrev pub place_from : (place c : ℕ) → List ℕ → Option ℕ
+place_from place c [] = none
+place_from place c (x ∷ rest) = cond (eqb x c) (some place) (place_from (suc place) c rest)
+
+abbrev pub place : (c : ℕ) → List ℕ → Option ℕ
+place = place_from 0
+
+-- Why `Alphabet::new` refuses characters: the first one that isn't ASCII, or that came before. `seen` are
+-- the characters before `rest`.
+abbrev pub fault : (seen rest : List ℕ) → Option alphabet-Error
+fault seen [] = none
+fault seen (c ∷ rest) =
+    cond (ltb c 128)
+      (elim (place c seen) [
+        | none ↦ fault (seen ++ [ c ]) rest
+        | some first ↦ some (alphabet-Error.DuplicateCharacter c first (length seen))
+      ])
+      (some (alphabet-Error.NonAsciiCharacter (length seen)))
+
+-- What `Alphabet::new` gives. An alphabet has 58 characters by its type.
+abbrev pub new_alphabet : List ℕ → Result (List ℕ) alphabet-Error
+new_alphabet characters = elim (fault [] characters) [ none ↦ Ok characters | some error ↦ Err error ]
+
+-- 58 different ASCII characters. Every `Alphabet` holds such a list.
+abbrev pub IsAlphabet : (characters : List ℕ) → Type 0
+IsAlphabet characters = (length characters ≡ 58) × (fault [] characters ≡ none)
+
+abbrev pub bitcoin : List ℕ
+bitcoin =
+    [ 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70, 71, 72, 74, 75, 76, 77, 78, 80, 81, 82, 83,
+      84, 85, 86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111, 112, 113,
+      114, 115, 116, 117, 118, 119, 120, 121, 122 ]
+
+-- Monero has Bitcoin's alphabet. Only the characters are Monero's here, and not its way of cutting the
+-- bytes into blocks.
+abbrev pub monero : List ℕ
+monero = bitcoin
+
+abbrev pub ripple : List ℕ
+ripple =
+    [ 114, 112, 115, 104, 110, 97, 102, 51, 57, 119, 66, 85, 68, 78, 69, 71, 72, 74, 75, 76, 77, 52, 80, 81,
+      82, 83, 84, 55, 86, 87, 88, 89, 90, 50, 98, 99, 100, 101, 67, 103, 54, 53, 106, 107, 109, 56, 111, 70,
+      113, 105, 49, 116, 117, 118, 65, 120, 121, 122 ]
+
+abbrev pub flickr : List ℕ
+flickr =
+    [ 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 109, 110, 111,
+      112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 65, 66, 67, 68, 69, 70, 71, 72, 74, 75, 76, 77,
+      78, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90 ]
+
+-- ---- Encoding
+
+abbrev pub encode : (alphabet bytes : List ℕ) → List ℕ
+encode alphabet bytes = symbols alphabet (recode 256 58 bytes)
+
+-- ---- Base58Check
+
+-- What goes behind the bytes: with `Enabled` the first four bytes of the SHA-256 of their SHA-256, as in
+-- Bitcoin, and with `CB58` the last four bytes of their SHA-256.
+abbrev pub checksum : Check → List ℕ → List ℕ
+checksum Disabled bytes = []
+checksum (Enabled _) bytes = take 4 (sha256 (sha256 bytes))
+checksum (CB58 _) bytes = drop 28 (sha256 bytes)
+
+abbrev pub version : Check → Option ℕ
+version Disabled = none
+version (Enabled number) = number
+version (CB58 number) = number
+
+-- A version is one byte that goes in front.
+abbrev pub versioned : Option ℕ → List ℕ → List ℕ
+versioned none bytes = bytes
+versioned (some number) bytes = number ∷ bytes
+
+-- What is encoded: the version, the bytes, and the checksum of both. Without a check it is just the bytes.
+abbrev pub checked : Check → List ℕ → List ℕ
+checked check bytes =
+    versioned (version check) bytes ++ checksum check (versioned (version check) bytes)
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+same _ _ = false
+
+-- What is left of decoded bytes without their last four, which should be the checksum of the rest. The
+-- result keeps the version byte. The crate compares the first decoded byte with the version, also where the
+-- checksum is all there is.
+abbrev pub stripped : Check → List ℕ → Result (List ℕ) decode-Error
+stripped check bytes =
+    cond (ltb (length bytes) 4) (Err decode-Error.NoChecksum)
+      (cond (same (checksum check (take (length bytes - 4) bytes)) (drop (length bytes - 4) bytes))
+        (elim (version check) [
+          | none ↦ Ok (take (length bytes - 4) bytes)
+          | some wanted ↦
+            cond (eqb (get_or bytes 0 0) wanted) (Ok (take (length bytes - 4) bytes))
+              (Err (decode-Error.InvalidVersion (get_or bytes 0 0) wanted))
+        ])
+        (Err
+          (decode-Error.InvalidChecksum (checksum check (take (length bytes - 4) bytes))
+            (drop (length bytes - 4) bytes))))
+
+abbrev pub unchecked : Check → List ℕ → Result (List ℕ) decode-Error
+unchecked Disabled bytes = Ok bytes
+unchecked (Enabled number) bytes = stripped (Enabled number) bytes
+unchecked (CB58 number) bytes = stripped (CB58 number) bytes
+
+-- ---- Decoding
+
+-- The digit that a character stands for, and 0 for a character that isn't in the alphabet.
+abbrev pub value : (alphabet : List ℕ) (c : ℕ) → ℕ
+value alphabet c = elim (place c alphabet) [ none ↦ 0 | some digit ↦ digit ]
+
+abbrev pub values : (alphabet text : List ℕ) → List ℕ
+values alphabet = map (value alphabet)
+
+-- Where the first character stands that isn't in the alphabet. The places are counted from `at`.
+abbrev pub first_bad : (alphabet : List ℕ) (at : ℕ) (text : List ℕ) → Option ℕ
+first_bad alphabet at [] = none
+first_bad alphabet at (c ∷ rest) =
+    elim (place c alphabet) [ none ↦ some at | some _ ↦ first_bad alphabet (suc at) rest ]
+
+-- What the crate says of such a character.
+abbrev pub refusal : (c at : ℕ) → decode-Error
+refusal c at = cond (ltb c 128) (decode-Error.InvalidCharacter c at) (decode-Error.NonAsciiCharacter at)
+
+-- The bytes of a text whose characters are all in the alphabet.
+abbrev pub decode : (alphabet text : List ℕ) → List ℕ
+decode alphabet text = recode 58 256 (values alphabet text)
+
+-- How many bytes the number of a text takes, without the zeros at the front.
+abbrev pub width : (alphabet text : List ℕ) → ℕ
+width alphabet text = length (digits 256 (number 58 (values alphabet text)))
+
+-- Decoding with all the room that it takes: the bytes, or the first character that isn't in the alphabet.
+abbrev pub read : (alphabet text : List ℕ) → Result (List ℕ) decode-Error
+read alphabet text =
+    elim (first_bad alphabet 0 text) [
+      | none ↦ Ok (decode alphabet text)
+      | some at ↦ Err (refusal (get_or text at 0) at)
+    ]
+
+-- Decoding into `room` bytes. The crate reads the text from the front, and stops at the first character
+-- that it can't take: one that isn't in the alphabet, or one that makes the number too wide for the room.
+-- The zeros at the front are added last.
+abbrev pub read_into : (alphabet : List ℕ) (room : ℕ) (text : List ℕ) → Result (List ℕ) decode-Error
+read_into alphabet room text =
+    elim (first_bad alphabet 0 text) [
+      | none ↦
+        cond (leb (length (decode alphabet text)) room) (Ok (decode alphabet text))
+          (Err decode-Error.BufferTooSmall)
+      | some at ↦
+        cond (leb (width alphabet (take at text)) room) (Err (refusal (get_or text at 0) at))
+          (Err decode-Error.BufferTooSmall)
+    ]
+
+-- Decoding, and then the check.
+abbrev pub then_unchecked : Check → Result (List ℕ) decode-Error → Result (List ℕ) decode-Error
+then_unchecked check (Ok bytes) = unchecked check bytes
+then_unchecked check (Err error) = Err error
+
+-- ---- What a call leaves in its output, whose content was `old` and is `new`
+
+abbrev pub Counted : {E : Type 0} → Result (List ℕ) E → Result ℕ E → Type 0
+Counted (Ok bytes) result = result ≡ Ok (length bytes)
+Counted (Err error) result = result ≡ Err error
+
+-- A slice has `written` at its front, and the rest stays.
+abbrev pub Overwritten : (written old new : List ℕ) → Type 0
+Overwritten written old new = new ≡ written ++ drop (length written) old
+
+-- Encoding into a slice. If the text doesn't fit, then nothing is said of what the slice holds.
+abbrev pub EncodedInto : (text old new : List ℕ) → Result ℕ encode-Error → Type 0
+EncodedInto text old new result =
+    cond (leb (length text) (length old))
+      ((result ≡ Ok (length text)) × Overwritten text old new)
+      (result ≡ Err encode-Error.BufferTooSmall)
+
+-- Decoding into a slice. The checksum is written too, behind the bytes that the result counts. If there is
+-- an error, then nothing is said of what the slice holds.
+abbrev pub DecodedInto : (alphabet : List ℕ) → Check → (text old new : List ℕ) → Result ℕ decode-Error → Type 0
+DecodedInto alphabet check text old new result =
+    Counted (then_unchecked check (read_into alphabet (length old) text)) result
+      × ((count : ℕ) → result ≡ Ok count → Overwritten (decode alphabet text) old new)
+
+-- Decoding onto the end of a `Vec`, which an error leaves as it was.
+abbrev pub DecodedOnto : (alphabet : List ℕ) → Check → (text old new : List ℕ) → Result ℕ decode-Error → Type 0
+DecodedOnto alphabet check text old new result =
+    Counted (then_unchecked check (read alphabet text)) result
+      × elim (then_unchecked check (read alphabet text)) [ Ok bytes ↦ new ≡ old ++ bytes | Err _ ↦ new ≡ old ]

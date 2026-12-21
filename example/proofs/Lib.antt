@@ -1,0 +1,62 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.bs58.specs use encode, read
+from Rattle.bs58.specs.Lemmas.Lists use each-below
+from Rattle.bs58.specs.Lemmas.Laws use encode-plain, read-encode, read-plain
+from Rattle.bs58.types use decode-Error
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use translate-returns-goal
+from RattleGenerated.Prelude use Err, Ok, Result
+from std.List use List
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- What `translate` promises, if the text was decoded with this result.
+abbrev Translated : (to : List ℕ) (result decoded : Result (List ℕ) decode-Error) → Type 0
+Translated to result decoded =
+    elim decoded [
+      | Ok bytes ↦ (written : List ℕ) × (result ≡ Ok written) × (read to written ≡ Ok bytes)
+      | Err error ↦ result ≡ Err error
+    ]
+
+pub translate-returns {𝓁} : translate-returns-goal {𝓁}
+translate-returns known =
+    let text = known.args.text.now in
+    let to = known.args.to.now in
+    let set = known.with_alphabet.ensures.value in
+    let start = known.decode.ensures.value in
+    let gives = known.into_vec.ensures.value in
+    let decoded : known.into_vec.result ≡ read known.args.from.now text =
+      gives.2 ∙ read-plain known.with_alphabet.result.alpha.now gives.0 known.with_alphabet.result.check
+          (set.2 ∙ start.2)
+        ∙ ap (λ a. read a gives.0) set.1
+        ∙ ap (read known.args.from.now) (gives.1 ∙ ap (λ it. it.now) (set.0 ∙ start.0)) in
+    elim known.match-into_vec.branch [
+      | inl way ↦
+        let bytes = way.in-Ok.field-0 in
+        let ok : read known.args.from.now text ≡ Ok bytes = sym decoded ∙ way.in-Ok.is in
+        let set-to = way.with_alphabet-in-Ok.ensures.value in
+        let start-to = way.encode.ensures.value in
+        let wrote = way.into_vec-in-Ok.ensures.value in
+        let written : way.into_vec-in-Ok.result ≡ encode to bytes =
+          wrote.2
+            ∙ encode-plain way.with_alphabet-in-Ok.result.alpha.now wrote.0 way.with_alphabet-in-Ok.result.check
+              (set-to.2 ∙ start-to.2)
+            ∙ ap (λ a. encode a wrote.0) set-to.1
+            ∙ ap (encode to) (wrote.1 ∙ set-to.0 ∙ start-to.0) in
+        subst (Translated to known.match-into_vec.value) (sym ok)
+          ( way.into_vec-in-Ok.result
+          , way.value-is
+          , ap (read to) written
+            ∙ read-encode to bytes known.requires (each-below 256 bytes way.ranges-bytes.bytes-facts.1) )
+      | inr way ↦
+        let bad : read known.args.from.now text ≡ Err way.in-Err.field-0 = sym decoded ∙ way.in-Err.is in
+        subst (Translated to known.match-into_vec.value) (sym bad) way.value-is
+    ]

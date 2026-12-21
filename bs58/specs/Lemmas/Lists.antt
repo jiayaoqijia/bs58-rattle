@@ -1,0 +1,127 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Buffers that are filled from the front, and lists that are mapped and turned around.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.bs58.specs.Base58 use leading
+from Rattle.bs58.specs.Internal use Below, zeros
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_drop, drop_next, take_next
+from native.Bool use eqb
+from native.List use
+    drop, drop-drop, drop_left, get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-replicate,
+    length-take_of_le, replicate, replicate-append-replicate, set, take, take-append-drop, take_left
+from std.List use List, [], append-nil, append_assoc, map, reverse, reverse-append, reverse-cons, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub map-append : (f : ℕ → ℕ) (xs ys : List ℕ) → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map-append f [] ys = refl
+map-append f (x ∷ xs) ys = ap (λ zs. f x ∷ zs) (map-append f xs ys)
+
+pub map-reverse : (f : ℕ → ℕ) (xs : List ℕ) → map f (reverse xs) ≡ reverse (map f xs)
+map-reverse f [] = refl
+map-reverse f (x ∷ xs) =
+    ap (map f) (reverse-cons x xs) ∙ map-append f (reverse xs) [ x ] ∙ ap (λ zs. zs ++ [ f x ]) (map-reverse f xs)
+      ∙ sym (reverse-cons (f x) (map f xs))
+
+pub zeros-suc : (n : ℕ) → zeros (suc n) ≡ zeros n ++ [ 0 ]
+unfolding replicate
+zeros-suc zero = refl
+zeros-suc (suc n) = ap (λ zs. 0 ∷ zs) (zeros-suc n)
+
+pub zeros-reverse : (n : ℕ) → reverse (zeros n) ≡ zeros n
+unfolding replicate
+zeros-reverse zero = refl
+zeros-reverse (suc n) =
+    reverse-cons 0 (zeros n) ∙ ap (λ zs. zs ++ [ 0 ]) (zeros-reverse n) ∙ sym (zeros-suc n)
+
+pub at_is : (xs : List ℕ) (i : ℕ) {v : ℕ} → get_elem? xs i ≡ some v → get_or xs i 0 ≡ v
+at_is xs i {v} at = grind (get_elem?-eq-get_or xs 0 (at_bound xs i at), at)
+
+-- ---- One more item
+
+set_here : (done rest : List ℕ) (y x : ℕ) → set (done ++ y ∷ rest) (length done) x ≡ (done ++ [ x ]) ++ rest
+set_here [] rest y x = refl
+set_here (d ∷ done) rest y x = ap (λ zs. d ∷ zs) (set_here done rest y x)
+
+-- `now` has `done` at its front, and `old` behind it. One more item is written there.
+pub put : (done old now : List ℕ) (i x : ℕ) → length done ≡ i → i < length old → now ≡ done ++ drop i old
+    → set now i x ≡ (done ++ [ x ]) ++ drop (i + 1) old
+put done old now i x size inside is =
+    let there = get_elem?-eq-get_or old 0 inside in
+    ap (λ zs. set zs i x) (is ∙ ap (λ zs. done ++ zs) (drop_next old i there))
+      ∙ ap (λ k. set (done ++ get_or old i 0 ∷ drop (i + 1) old) k x) (sym size)
+      ∙ set_here done (drop (i + 1) old) (get_or old i 0) x
+
+pub still : (done old now : List ℕ) (i : ℕ) {v : ℕ} → length done ≡ i → now ≡ done ++ drop i old
+    → get_elem? now i ≡ some v
+    → get_elem? old i ≡ some v
+still done old now i size is at =
+    sym (at_drop old i) ∙ sym (at_back done (drop i old) i 0 (omega only (size))) ∙ ap (λ zs. get_elem? zs i) (sym is)
+      ∙ at
+
+-- ---- Zeros behind the digits
+
+pub filled : (old now : List ℕ) (index i : ℕ) → index ≤ i → i < length old
+    → now ≡ (take index old ++ zeros (i - index)) ++ drop i old
+    → set now i 0 ≡ (take index old ++ zeros (i + 1 - index)) ++ drop (i + 1) old
+filled old now index i from inside is =
+    let done = take index old ++ zeros (i - index) in
+    let size : length done ≡ i =
+      omega only (length-append (take index old) (zeros (i - index)),
+        length-take_of_le index old (omega only (from, inside)), length-replicate {A = ℕ} (i - index) 0, from) in
+    let one : i + 1 - index ≡ suc (i - index) = omega only (from) in
+    let more : done ++ [ 0 ] ≡ take index old ++ zeros (i + 1 - index) =
+      append_assoc (take index old) (zeros (i - index)) [ 0 ]
+        ∙ ap (λ zs. take index old ++ zs) (sym (zeros-suc (i - index)) ∙ ap zeros (sym one)) in
+    put done old now i 0 size inside is ∙ ap (λ zs. zs ++ drop (i + 1) old) more
+
+pub filled-none : (old : List ℕ) (index : ℕ)
+    → old ≡ (take index old ++ zeros (index - index)) ++ drop index old
+unfolding replicate
+filled-none old index =
+    let none-yet : index - index ≡ 0 = omega in
+    sym (ap (λ k. (take index old ++ zeros k) ++ drop index old) none-yet
+      ∙ ap (λ zs. zs ++ drop index old) (append-nil (take index old)) ∙ take-append-drop index old)
+
+-- ---- Leading items
+
+pub leading-next : (x : ℕ) (items : List ℕ) (i : ℕ) {v : ℕ} → get_elem? items i ≡ some v → v ≡ x
+    → leading x items ≡ i + leading x (drop i items)
+    → leading x items ≡ i + 1 + leading x (drop (i + 1) items)
+leading-next x items i {v} at same is =
+    let here : leading x (drop i items) ≡ suc (leading x (drop (i + 1) items)) =
+      ap (leading x) (drop_next items i at) ∙ grind only (same) in
+    omega only (is, here)
+
+pub leading-ends : (x : ℕ) (items : List ℕ) (i : ℕ) {v : ℕ} → get_elem? items i ≡ some v → v ≢ x
+    → leading x items ≡ i + leading x (drop i items)
+    → i ≡ leading x items
+leading-ends x items i {v} at other is =
+    let here : leading x (drop i items) ≡ 0 = ap (leading x) (drop_next items i at) ∙ grind only (other) in
+    omega only (is, here)
+
+-- ---- The front of a buffer is turned around
+
+pub turned : (done old now : List ℕ) (index count end : ℕ) → length done ≡ index
+    → end ≡ index + count
+    → now ≡ (done ++ zeros count) ++ drop end old
+    → reverse (take end now) ≡ zeros count ++ reverse done
+turned done old now index count end size is whole =
+    let long : length (done ++ zeros count) ≡ end =
+      omega only (length-append done (zeros count), length-replicate {A = ℕ} count 0, size, is) in
+    ap reverse (ap (λ k. take k now) (sym long) ∙ ap (take (length (done ++ zeros count))) whole
+      ∙ take_left (done ++ zeros count) (drop end old))
+      ∙ reverse-append done (zeros count) ∙ ap (λ zs. zs ++ reverse done) (zeros-reverse count)
+
+pub behind : (front old now : List ℕ) (end : ℕ) → length front ≡ end → now ≡ front ++ drop end old
+    → drop end now ≡ drop end old
+behind front old now end size is =
+    ap (λ k. drop k now) (sym size) ∙ ap (drop (length front)) is ∙ drop_left front (drop end old)
+
+-- For lists of which every item is known to be below the base.
+pub each-below : (b : ℕ) (xs : List ℕ) → ((i x : ℕ) → get_elem? xs i ≡ some x → x < b) → Below b xs
+each-below b [] _ = tt
+each-below b (x ∷ xs) all = (all 0 x refl, each-below b xs (λ i y at. all (suc i) y at))

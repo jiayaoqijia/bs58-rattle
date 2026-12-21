@@ -1,0 +1,207 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Numbers and their digits in a base: the arithmetic under both directions.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bs58.specs.Base58 use digits, lowest_first, number
+from Rattle.bs58.specs.Internal use Below, IsLowest, low, lowest
+from native.List use length, length-append, length-take, take
+from native.Nat use
+    div-lt_self, mod-add-div, mod-lt, mul-le-mul_left, one-le-pow, pow-add, pow-le-pow_right, pow-suc, pow-zero
+from std.List use List, [], reverse, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The lowest digit first
+
+pub low-append : (b : ℕ) (xs ys : List ℕ) → low b (xs ++ ys) ≡ low b xs + b ^ length xs * low b ys
+low-append b [] ys =
+    let once : b ^ 0 * low b ys ≡ 1 * low b ys = ap (λ k. k * low b ys) (pow-zero b) in
+    let same : low b ys ≡ 0 + b ^ 0 * low b ys = omega only (once) in
+    same
+low-append b (x ∷ xs) ys =
+    step x (low b xs) (low b ys) (low b (xs ++ ys)) (b ^ length xs) (b ^ suc (length xs)) (low-append b xs ys)
+      (pow-suc b (length xs))
+  where
+    step : (x l m n p q : ℕ) → n ≡ l + p * m → q ≡ p * b → x + b * n ≡ x + b * l + q * m
+    step x l m n p q one two = rw (one, two) omega
+
+pub low-snoc : (b : ℕ) (xs : List ℕ) (d : ℕ) → low b (xs ++ [ d ]) ≡ low b xs + b ^ length xs * d
+low-snoc b xs d = omega only (low-append b xs [ d ])
+
+pub below-append : (b : ℕ) (xs ys : List ℕ) → Below b xs → Below b ys → Below b (xs ++ ys)
+below-append b [] ys _ all = all
+below-append b (x ∷ xs) ys all more = (all.0, below-append b xs ys all.1 more)
+
+pub low_below : (b : ℕ) (xs : List ℕ) → Below b xs → low b xs < b ^ length xs
+low_below b [] _ = omega only (pow-zero b)
+low_below b (x ∷ xs) all =
+    let rest : low b xs + 1 ≤ b ^ length xs = omega only (low_below b xs all.1) in
+    omega only (all.0, mul-le-mul_left b rest, pow-suc b (length xs))
+
+pub lowest_below : (b : ℕ) (xs : List ℕ) → IsLowest b xs → Below b xs
+lowest_below b [] _ = tt
+lowest_below b (x ∷ xs) is = (is.0, lowest_below b xs is.2)
+
+-- ---- The digits of a number
+
+pub first-zero : (b f : ℕ) → lowest_first b f 0 ≡ []
+first-zero b zero = refl
+first-zero b (suc f) = refl
+
+pub first-suc : (b f n : ℕ) → 0 < n → lowest_first b (suc f) n ≡ n % b ∷ lowest_first b f (n / b)
+first-suc b f n more = grind
+
+pub low-first : (b f n : ℕ) → 2 ≤ b → n ≤ f → low b (lowest_first b f n) ≡ n
+low-first b zero n _ small = omega only (small, ap (low b) (first-zero b 0))
+low-first b (suc f) n two small =
+    let cases : (n ≡ 0) ⊎ (0 < n) = omega only in
+    elim cases [
+      | inl none ↦ rw none refl
+      | inr more ↦
+        let less : n / b ≤ f = omega only (small, div-lt_self {n = n} {k = b} more (omega only two)) in
+        rw (first-suc b f n more)
+          (rw (low-first b f (n / b) two less) (mod-add-div n b))
+    ]
+
+pub first_is_lowest : (b f n : ℕ) → 2 ≤ b → n ≤ f → IsLowest b (lowest_first b f n)
+first_is_lowest b zero n _ _ = tt
+first_is_lowest b (suc f) n two small =
+    let cases : (n ≡ 0) ⊎ (0 < n) = omega only in
+    elim cases [
+      | inl none ↦ rw none tt
+      | inr more ↦
+        let less : n / b ≤ f = omega only (small, div-lt_self {n = n} {k = b} more (omega only two)) in
+        rw (first-suc b f n more)
+          ( mod-lt n {m = b} (omega only two)
+          , rw (low-first b f (n / b) two less, mod-add-div n b) more
+          , first_is_lowest b f (n / b) two less )
+    ]
+
+-- Digits that are those of some number are those of their own.
+pub first-low : (b : ℕ) (xs : List ℕ) (f : ℕ) → 2 ≤ b → IsLowest b xs → low b xs ≤ f
+    → lowest_first b f (low b xs) ≡ xs
+first-low b [] f _ _ _ = first-zero b f
+first-low b (x ∷ xs) zero _ is small = absurd (omega only (is.1, small))
+first-low b (x ∷ xs) (suc f) two is small =
+    let n = x + b * low b xs in
+    let last : n % b ≡ x = grind only (is.0) in
+    let others : n / b ≡ low b xs = grind only (is.0) in
+    let less : low b xs ≤ f = grind only (is.1, small, two, others) in
+    first-suc b f n is.1 ∙ rw (last, others, first-low b xs f two is.2 less) refl
+
+-- The steps don't matter, if they are enough.
+pub first_steps : (b f n : ℕ) → 2 ≤ b → n ≤ f → lowest_first b f n ≡ lowest b n
+first_steps b f n two small =
+    let same : low b (lowest b n) ≡ n = low-first b n n two (omega only) in
+    sym (ap (lowest_first b f) same)
+      ∙ first-low b (lowest b n) f two (first_is_lowest b n n two (omega only)) (omega only (same, small))
+
+pub low-lowest : (b n : ℕ) → 2 ≤ b → low b (lowest b n) ≡ n
+low-lowest b n two = low-first b n n two (omega only)
+
+pub lowest_is : (b n : ℕ) → 2 ≤ b → IsLowest b (lowest b n)
+lowest_is b n two = first_is_lowest b n n two (omega only)
+
+pub lowest-low : (b : ℕ) (xs : List ℕ) → 2 ≤ b → IsLowest b xs → lowest b (low b xs) ≡ xs
+lowest-low b xs two is = first-low b xs (low b xs) two is (omega only)
+
+-- ---- How long they are
+
+less : (xs : List ℕ) → length xs ≡ suc (length xs) - 1
+less xs = omega
+
+pub lowest_reaches : (b : ℕ) (xs : List ℕ) → 2 ≤ b → IsLowest b xs → 0 < length xs
+    → b ^ (length xs - 1) ≤ low b xs
+lowest_reaches b [] _ _ more = absurd (omega only more)
+lowest_reaches b (x ∷ []) _ is _ = omega only (is.1, pow-zero b)
+lowest_reaches b (x ∷ y ∷ xs) two is _ =
+    let rest : b ^ length xs ≤ low b (y ∷ xs) =
+      subst (λ k. b ^ k ≤ low b (y ∷ xs)) (sym (less xs)) (lowest_reaches b (y ∷ xs) two is.2 (omega only)) in
+    let whole : b ^ suc (length xs) ≤ x + b * low b (y ∷ xs) =
+      omega only (mul-le-mul_left b rest, pow-suc b (length xs)) in
+    subst (λ k. b ^ k ≤ x + b * low b (y ∷ xs)) (less (y ∷ xs)) whole
+
+pub is_lowest_of_reach : (b : ℕ) (xs : List ℕ) → 2 ≤ b → Below b xs
+    → (0 < length xs → b ^ (length xs - 1) ≤ low b xs)
+    → IsLowest b xs
+is_lowest_of_reach b [] _ _ _ = tt
+is_lowest_of_reach b (x ∷ []) _ all reach = (all.0, omega only (reach (omega only), pow-zero b), tt)
+is_lowest_of_reach b (x ∷ y ∷ xs) two all reach =
+    let long : b ^ suc (length xs) ≤ x + b * low b (y ∷ xs) =
+      subst (λ k. b ^ k ≤ x + b * low b (y ∷ xs)) (sym (less (y ∷ xs))) (reach (omega only)) in
+    let far : b ^ length xs * b ≤ x + b * low b (y ∷ xs) = omega only (long, pow-suc b (length xs)) in
+    let cases : (low b (y ∷ xs) + 1 ≤ b ^ length xs) ⊎ (b ^ length xs ≤ low b (y ∷ xs)) = omega only in
+    let rest : b ^ length xs ≤ low b (y ∷ xs) =
+      elim cases [
+        | inl near ↦ absurd (omega only (mul-le-mul_left b near, far, all.0))
+        | inr long ↦ long
+      ] in
+    let goes : b ^ (length (y ∷ xs) - 1) ≤ low b (y ∷ xs) =
+      subst (λ k. b ^ k ≤ low b (y ∷ xs)) (less xs) rest in
+    ( all.0
+    , grind only (far, one-le-pow (length xs) b (omega only two), two)
+    , is_lowest_of_reach b (y ∷ xs) two all.1 (λ _. goes) )
+
+-- A number that reaches `b ^ k` has more than `k` digits.
+pub long_of_reach : (b n k : ℕ) → 2 ≤ b → b ^ k ≤ n → k < length (lowest b n)
+long_of_reach b n k two reach =
+    let xs = lowest b n in
+    let under : low b xs < b ^ length xs = low_below b xs (lowest_below b xs (lowest_is b n two)) in
+    let cases : (length xs ≤ k) ⊎ (k < length xs) = omega only in
+    elim cases [
+      | inl short ↦
+        absurd (omega only (under, low-lowest b n two, reach,
+          pow-le-pow_right {n = b} (omega only two) {i = length xs} {j = k} short))
+      | inr long ↦ long
+    ]
+
+-- A number below `b ^ k` has at most `k` digits.
+pub short_of_under : (b n k : ℕ) → 2 ≤ b → n < b ^ k → length (lowest b n) ≤ k
+short_of_under b n k two under =
+    let xs = lowest b n in
+    let cases : (length xs ≤ k) ⊎ (k < length xs) = omega only in
+    elim cases [
+      | inl short ↦ short
+      | inr long ↦
+        absurd (omega only (under, low-lowest b n two,
+          lowest_reaches b xs two (lowest_is b n two) (omega only long),
+          pow-le-pow_right {n = b} (omega only two) {i = k} {j = length xs - 1} (omega only long)))
+    ]
+
+pub longer : (b n m : ℕ) → 2 ≤ b → n ≤ m → length (lowest b n) ≤ length (lowest b m)
+longer b n m two le =
+    let ys = lowest b m in
+    let under : low b ys < b ^ length ys = low_below b ys (lowest_below b ys (lowest_is b m two)) in
+    short_of_under b n (length ys) two (omega only (under, low-lowest b m two, le))
+
+-- ---- The highest digit first
+
+pub number-snoc : (b : ℕ) (xs : List ℕ) (d : ℕ) → number b (xs ++ [ d ]) ≡ number b xs * b + d
+number-snoc b [] d =
+    let once : d * b ^ 0 ≡ d * 1 = ap (λ k. d * k) (pow-zero b) in
+    let same : d * b ^ 0 + 0 ≡ 0 * b + d = omega only (once) in
+    same
+number-snoc b (x ∷ xs) d =
+    let longer : length (xs ++ [ d ]) ≡ suc (length xs) = omega only (length-append xs [ d ]) in
+    rw longer (omega only (number-snoc b xs d, pow-suc b (length xs)))
+
+pub number-reverse : (b : ℕ) (xs : List ℕ) → number b (reverse xs) ≡ low b xs
+number-reverse b [] = refl
+number-reverse b (x ∷ xs) =
+    ap (number b) (reverse-cons x xs) ∙ number-snoc b (reverse xs) x
+      ∙ rw (number-reverse b xs) omega
+
+pub number-digits : (b n : ℕ) → 2 ≤ b → number b (digits b n) ≡ n
+number-digits b n two = number-reverse b (lowest b n) ∙ low-lowest b n two
+
+-- The number of a list's front is no larger.
+pub number-take : (b k : ℕ) (xs : List ℕ) → 0 < b → number b (take k xs) ≤ number b xs
+number-take b zero xs _ = omega
+number-take b (suc k) [] _ = omega
+number-take b (suc k) (x ∷ xs) some-base =
+    let shorter : length (take k xs) ≤ length xs = omega only (length-take k xs) in
+    let power : x * b ^ length (take k xs) ≤ x * b ^ length xs =
+      mul-le-mul_left x (pow-le-pow_right {n = b} some-base {i = length (take k xs)} {j = length xs} shorter) in
+    omega only (power, number-take b k xs some-base)

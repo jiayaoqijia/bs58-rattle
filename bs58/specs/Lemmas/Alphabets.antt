@@ -1,0 +1,48 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which characters make an alphabet.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.bs58.specs.Base58 use fault, new_alphabet, place
+from Rattle.bs58.specs.Lemmas.Places use Valid, absent_from, distinct, fault_at, is_ascii
+from RattleGenerated.Prelude use Ok
+from native.List use get_or, get_or-take, length, length-take_of_le, take
+from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Each character is ASCII, and no two are the same.
+abbrev pub Different : List ℕ → Type 0
+Different characters =
+    ((i : ℕ) → i < length characters → get_or characters i 0 < 128)
+      × ((i j : ℕ) → i < j → j < length characters → get_or characters i 0 ≢ get_or characters j 0)
+
+fault-none : (seen rest : List ℕ)
+    → ((i : ℕ) → i < length rest → get_or rest i 0 < 128)
+    → ((i : ℕ) → i < length rest → place (get_or rest i 0) (seen ++ take i rest) ≡ none)
+    → fault seen rest ≡ none
+fault-none seen [] _ _ = refl
+fault-none seen (c ∷ rest) ascii new =
+    let here : place c seen ≡ none = sym (ap (place c) (append-nil seen)) ∙ new 0 (omega only) in
+    let more : fault (seen ++ [ c ]) rest ≡ none =
+      fault-none (seen ++ [ c ]) rest (λ i inside. ascii (suc i) (omega only (inside)))
+        (λ i inside.
+          ap (place (get_or rest i 0)) (append_assoc seen [ c ] (take i rest)) ∙ new (suc i) (omega only (inside))) in
+    grind only (ascii 0 (omega only), here, more)
+
+pub different-valid : (characters : List ℕ) → Different characters → Valid characters
+different-valid characters all =
+    fault-none [] characters all.0
+      (λ i inside.
+        absent_from 0 (get_or characters i 0) (take i characters)
+          (λ j before same.
+            let earlier : j < i = omega only (before, length-take_of_le i characters (omega only (inside))) in
+            all.1 j i earlier inside (sym (get_or-take i characters j 0 earlier) ∙ same)))
+
+pub valid-different : (characters : List ℕ) → Valid characters → Different characters
+valid-different characters valid = (is_ascii characters valid, distinct characters valid)
+
+pub new-valid : (characters : List ℕ) → Valid characters → new_alphabet characters ≡ Ok characters
+new-valid characters valid = grind only (valid)

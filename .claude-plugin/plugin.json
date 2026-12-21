@@ -1,0 +1,12 @@
+{
+  "name": "bs58-rattle",
+  "version": "0.1.0",
+  "description": "Use bs58-rattle, proved Base58 and Base58Check for Rattle: the exact text, the exact bytes, any alphabet, and which character is wrong where.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/bs58-rattle",
+  "repository": "https://github.com/jiayaoqijia/bs58-rattle"
+}

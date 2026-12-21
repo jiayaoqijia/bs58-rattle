@@ -1,0 +1,11 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Base58` says what the text of some bytes is, and what a text decodes to or why it doesn't. It is all
+-- that the contracts of the public functions mention. `Lemmas` has what follows for callers.
+
+pub mod Base58
+pub mod Internal
+pub mod Lemmas
+pub from Base58 use *
+pub from Internal use *

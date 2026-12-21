@@ -1,0 +1,15 @@
+{
+  "name": "bs58-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use bs58-rattle, proved Base58 and Base58Check for Rattle: the exact text, the exact bytes, any alphabet, and which character is wrong where.",
+  "plugins": [
+    {
+      "name": "bs58-rattle",
+      "source": "./",
+      "description": "Use bs58-rattle, proved Base58 and Base58Check for Rattle: the exact text, the exact bytes, any alphabet, and which character is wrong where."
+    }
+  ]
+}

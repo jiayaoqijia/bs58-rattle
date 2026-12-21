@@ -1,0 +1,244 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Whole texts: how long they are, and that both directions undo each other.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bs58.specs.Base58 use digits, first_bad, leading, number, place, recode, symbol, symbols, value, values
+from Rattle.bs58.specs.Internal use Below, IsLowest, low, lowest, zeros
+from Rattle.bs58.specs.Lemmas.Digits use
+    below-append, is_lowest_of_reach, low-lowest, lowest-low, lowest_below, lowest_is, number-digits,
+    number-reverse, short_of_under
+from Rattle.bs58.specs.Lemmas.Lists use map-append
+from Rattle.bs58.specs.Lemmas.Places use Valid, apart, found, place-symbol, some-or-none
+from native.List use get_or, length, length-append, length-replicate, length-map, length-reverse, replicate
+from native.Nat use
+    mul-le-mul, mul-le-mul_left, mul-le-mul_right, one-le-pow, pow-add, pow-le-pow_left, pow-suc, pow-zero
+from std.List use List, [], append_assoc, append-nil, map, reverse, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+zero-or : (x : ℕ) → (x ≡ 0) ⊎ (0 < x)
+zero-or x = omega
+
+-- ---- How long
+
+pub recode-length : (from to : ℕ) (items : List ℕ)
+    → length (recode from to items) ≡ leading 0 items + length (lowest to (number from items))
+recode-length from to items =
+    let n = number from items in
+    let one : length (zeros (leading 0 items)) ≡ leading 0 items = length-replicate (leading 0 items) 0 in
+    let two : length (reverse (lowest to n)) ≡ length (lowest to n) = length-reverse (lowest to n) in
+    length-append (zeros (leading 0 items)) (reverse (lowest to n)) ∙ omega only (one, two)
+
+pub number_below : (b : ℕ) (xs : List ℕ) → Below b xs → number b xs < b ^ length xs
+number_below b [] _ = omega only (pow-zero b)
+number_below b (x ∷ xs) all =
+    let top : (x + 1) * b ^ length xs ≤ b * b ^ length xs =
+      mul-le-mul_right (b ^ length xs) (omega only (all.0)) in
+    omega only (top, number_below b xs all.1, pow-suc b (length xs))
+
+leads : (x : ℕ) (xs : List ℕ) → x ≡ 0 → leading 0 (x ∷ xs) ≡ suc (leading 0 xs)
+leads x xs is = grind only (is)
+
+leads-not : (x : ℕ) (xs : List ℕ) → 0 < x → leading 0 (x ∷ xs) ≡ 0
+leads-not x xs more = grind only (more)
+
+skips : (b x : ℕ) (xs : List ℕ) → x ≡ 0 → number b (x ∷ xs) ≡ number b xs
+skips b x xs is = rw is omega
+
+-- Enough room for each length is enough for each text.
+pub recode-bound : (from to : ℕ) (room : ℕ → ℕ) → 2 ≤ to → ((n : ℕ) → room n + 1 ≤ room (suc n))
+    → ((n : ℕ) → from ^ n ≤ to ^ room n)
+    → (items : List ℕ)
+    → Below from items
+    → length (recode from to items) ≤ room (length items)
+recode-bound from to room two step enough items all =
+    omega only (recode-length from to items, go items all)
+  where
+    go : (items : List ℕ) → Below from items
+        → leading 0 items + length (lowest to (number from items)) ≤ room (length items)
+    go [] _ = omega
+    go (x ∷ xs) all =
+        elim (zero-or x) [
+          | inl is ↦
+            let same : length (lowest to (number from (x ∷ xs))) ≡ length (lowest to (number from xs)) =
+              ap (λ n. length (lowest to n)) (skips from x xs is) in
+            omega only (leads x xs is, same, go xs all.1, step (length xs))
+          | inr more ↦
+            let under : number from (x ∷ xs) < to ^ room (suc (length xs)) =
+              omega only (number_below from (x ∷ xs) all, enough (suc (length xs))) in
+            omega only (leads-not x xs more,
+              short_of_under to (number from (x ∷ xs)) (room (suc (length xs))) two under)
+        ]
+
+pub two-bytes : (n : ℕ) → 256 ^ n ≤ 58 ^ (n + (n + 1) / 2)
+two-bytes zero = omega only (pow-zero 256, pow-zero 58)
+two-bytes (suc zero) =
+    let a : 256 ^ 1 ≡ 256 = refl in
+    let b : 58 ^ 2 ≡ 3364 = refl in
+    omega only (a, b)
+two-bytes (suc (suc n)) =
+    let more : suc (suc n) + (suc (suc n) + 1) / 2 ≡ n + (n + 1) / 2 + 3 = omega in
+    let a : 256 ^ (n + 2) ≡ 256 ^ n * 65536 = pow-add 256 n 2 in
+    let b : 58 ^ (n + (n + 1) / 2 + 3) ≡ 58 ^ (n + (n + 1) / 2) * 195112 = pow-add 58 (n + (n + 1) / 2) 3 in
+    let c : 58 ^ (suc (suc n) + (suc (suc n) + 1) / 2) ≡ 58 ^ (n + (n + 1) / 2 + 3) = ap (λ k. 58 ^ k) more in
+    let d : 256 ^ n * 65536 ≤ 58 ^ (n + (n + 1) / 2) * 195112 = mul-le-mul (two-bytes n) (omega) in
+    let e : 256 ^ suc (suc n) ≡ 256 ^ (n + 2) = ap (λ k. 256 ^ k) omega in
+    omega only (a, b, c, d, e)
+
+-- A text is at most half as long again as its bytes.
+pub encode-bound : (alphabet bytes : List ℕ) → Below 256 bytes
+    → length (symbols alphabet (recode 256 58 bytes)) ≤ length bytes + (length bytes + 1) / 2
+encode-bound alphabet bytes all =
+    let whole = recode-bound 256 58 (λ n. n + (n + 1) / 2) omega (λ n. omega) two-bytes bytes all in
+    omega only (length-map (recode 256 58 bytes) (symbol alphabet), whole)
+
+pub value-below : (alphabet : List ℕ) (c : ℕ) → length alphabet ≡ 58 → value alphabet c < 58
+value-below alphabet c size =
+    elim (some-or-none (place c alphabet)) [
+      | inl it ↦
+        let is : value alphabet c ≡ it.0 = grind only (it.1) in
+        omega only (is, (found c alphabet it.0 it.1).0, size)
+      | inr no-place ↦
+        let is : value alphabet c ≡ 0 = grind only (no-place) in
+        omega only (is)
+    ]
+
+pub values-below : (alphabet text : List ℕ) → length alphabet ≡ 58 → Below 58 (values alphabet text)
+values-below alphabet [] _ = tt
+values-below alphabet (c ∷ rest) size = (value-below alphabet c size, values-below alphabet rest size)
+
+-- Bytes are at most as many as the characters of their text.
+pub decode-bound : (alphabet text : List ℕ) → length alphabet ≡ 58
+    → length (recode 58 256 (values alphabet text)) ≤ length text
+decode-bound alphabet text size =
+    let whole =
+      recode-bound 58 256 (λ n. n) omega (λ n. omega) (pow-le-pow_left {n = 58} {m = 256} omega)
+        (values alphabet text) (values-below alphabet text size) in
+    omega only (whole, length-map text (value alphabet))
+
+pub lowest-bound : (alphabet text : List ℕ) → length alphabet ≡ 58
+    → length (lowest 256 (number 58 (values alphabet text))) ≤ length text
+lowest-bound alphabet text size =
+    omega only (recode-length 58 256 (values alphabet text), decode-bound alphabet text size)
+
+-- ---- There and back
+
+leading-zeros : (n : ℕ) (xs : List ℕ) → leading 0 (zeros n ++ xs) ≡ n + leading 0 xs
+unfolding replicate
+leading-zeros zero xs = omega
+leading-zeros (suc n) xs = omega only (leads 0 (zeros n ++ xs) refl, leading-zeros n xs)
+
+number-zeros : (b n : ℕ) (xs : List ℕ) → number b (zeros n ++ xs) ≡ number b xs
+unfolding replicate
+number-zeros b zero xs = refl
+number-zeros b (suc n) xs = skips b 0 (zeros n ++ xs) refl ∙ number-zeros b n xs
+
+leading-front : (xs ys : List ℕ) → 0 < length xs → leading 0 xs ≡ 0 → leading 0 (xs ++ ys) ≡ 0
+leading-front [] ys size _ = absurd (omega only (size))
+leading-front (x ∷ xs) ys _ is =
+    elim (zero-or x) [
+      | inl zero-x ↦ absurd (omega only (is, leads x xs zero-x))
+      | inr more ↦ leads-not x (xs ++ ys) more
+    ]
+
+-- The highest digit isn't zero.
+pub highest : (b : ℕ) (xs : List ℕ) → IsLowest b xs → leading 0 (reverse xs) ≡ 0
+highest b [] _ = refl
+highest b (x ∷ []) is =
+    let some-x : 0 < x = omega only (is.1) in
+    ap (leading 0) (reverse-cons x []) ∙ leads-not x [] some-x
+highest b (x ∷ y ∷ ys) is =
+    let size : 0 < length (reverse (y ∷ ys)) = omega only (length-reverse (y ∷ ys)) in
+    ap (leading 0) (reverse-cons x (y ∷ ys)) ∙ leading-front (reverse (y ∷ ys)) [ x ] size (highest b (y ∷ ys) is.2)
+
+pub below-reverse : (b : ℕ) (xs : List ℕ) → Below b xs → Below b (reverse xs)
+below-reverse b [] _ = tt
+below-reverse b (x ∷ xs) all =
+    subst (Below b) (sym (reverse-cons x xs))
+      (below-append b (reverse xs) [ x ] (below-reverse b xs all.1) (all.0, tt))
+
+-- Digits without a leading zero are those of their number.
+canonical : (b x : ℕ) (xs : List ℕ) → 2 ≤ b → Below b (x ∷ xs) → 0 < x
+    → digits b (number b (x ∷ xs)) ≡ x ∷ xs
+canonical b x xs two all more =
+    let ys = reverse (x ∷ xs) in
+    let size : length ys ≡ suc (length xs) = length-reverse (x ∷ xs) in
+    let back : reverse ys ≡ x ∷ xs = reverse-reverse (x ∷ xs) in
+    let is : low b ys ≡ number b (x ∷ xs) = sym (number-reverse b ys) ∙ ap (number b) back in
+    let top : 1 * b ^ length xs ≤ x * b ^ length xs = mul-le-mul_right (b ^ length xs) (omega only (more)) in
+    let less : length ys - 1 ≡ length xs = omega only (size) in
+    let reach : b ^ (length ys - 1) ≤ low b ys =
+      omega only (ap (λ k. b ^ k) less, is, top) in
+    let lowest-ys : IsLowest b ys = is_lowest_of_reach b ys two (below-reverse b (x ∷ xs) all) (λ _. reach) in
+    ap (λ n. reverse (lowest b n)) (sym is) ∙ ap reverse (lowest-low b ys two lowest-ys) ∙ back
+
+pub recode-same : (b : ℕ) (xs : List ℕ) → 2 ≤ b → Below b xs → recode b b xs ≡ xs
+unfolding replicate
+recode-same b [] _ _ = refl
+recode-same b (x ∷ xs) two all =
+    elim (zero-or x) [
+      | inl is ↦
+        ap (λ k. zeros k ++ digits b (number b (x ∷ xs))) (leads x xs is)
+          ∙ ap (λ n. 0 ∷ zeros (leading 0 xs) ++ digits b n) (skips b x xs is)
+          ∙ ap (λ zs. 0 ∷ zs) (recode-same b xs two all.1) ∙ ap (λ k. k ∷ xs) (sym is)
+      | inr more ↦
+        ap (λ k. zeros k ++ digits b (number b (x ∷ xs))) (leads-not x xs more) ∙ canonical b x xs two all more
+    ]
+
+-- Digits of one base in another, and back.
+pub recode-recode : (b c : ℕ) (xs : List ℕ) → 2 ≤ b → 2 ≤ c → Below b xs → recode c b (recode b c xs) ≡ xs
+recode-recode b c xs two-b two-c all =
+    let k = leading 0 xs in
+    let n = number b xs in
+    let front : leading 0 (recode b c xs) ≡ k =
+      leading-zeros k (digits c n) ∙ omega only (highest c (lowest c n) (lowest_is c n two-c)) in
+    let same : number c (recode b c xs) ≡ n = number-zeros c k (digits c n) ∙ number-digits c n two-c in
+    ap (λ j. zeros j ++ digits b (number c (recode b c xs))) front ∙ ap (λ m. zeros k ++ digits b m) same
+      ∙ recode-same b xs two-b all
+
+below-zeros : (b n : ℕ) → 0 < b → Below b (zeros n)
+unfolding replicate
+below-zeros b zero _ = tt
+below-zeros b (suc n) more = (more, below-zeros b n more)
+
+pub recode-below : (from to : ℕ) (xs : List ℕ) → 2 ≤ to → Below to (recode from to xs)
+recode-below from to xs two =
+    below-append to (zeros (leading 0 xs)) (digits to (number from xs))
+      (below-zeros to (leading 0 xs) (omega only (two)))
+      (below-reverse to (lowest to (number from xs))
+        (lowest_below to (lowest to (number from xs)) (lowest_is to (number from xs) two)))
+
+pub values-symbols : (alphabet ds : List ℕ) → length alphabet ≡ 58 → Valid alphabet → Below 58 ds
+    → values alphabet (symbols alphabet ds) ≡ ds
+values-symbols alphabet [] _ _ _ = refl
+values-symbols alphabet (d ∷ ds) size valid all =
+    let is : place (symbol alphabet d) alphabet ≡ some d =
+      place-symbol alphabet d valid (omega only (all.0, size)) in
+    let same : value alphabet (symbol alphabet d) ≡ d = grind only (is) in
+    ap (λ k. k ∷ values alphabet (symbols alphabet ds)) same
+      ∙ ap (λ zs. d ∷ zs) (values-symbols alphabet ds size valid all.1)
+
+pub symbols-good : (alphabet ds : List ℕ) (at : ℕ) → length alphabet ≡ 58 → Valid alphabet → Below 58 ds
+    → first_bad alphabet at (symbols alphabet ds) ≡ none
+symbols-good alphabet [] at _ _ _ = refl
+symbols-good alphabet (d ∷ ds) at size valid all =
+    let is : place (symbol alphabet d) alphabet ≡ some d =
+      place-symbol alphabet d valid (omega only (all.0, size)) in
+    grind only (is, symbols-good alphabet ds (suc at) size valid all.1)
+
+pub symbols-values : (alphabet text : List ℕ) (at : ℕ) → first_bad alphabet at text ≡ none
+    → symbols alphabet (values alphabet text) ≡ text
+symbols-values alphabet [] at _ = refl
+symbols-values alphabet (c ∷ rest) at good =
+    elim (some-or-none (place c alphabet)) [
+      | inl it ↦
+        let is : value alphabet c ≡ it.0 = grind only (it.1) in
+        let more : first_bad alphabet (suc at) rest ≡ none = grind only (it.1, good) in
+        ap (λ k. symbol alphabet k ∷ symbols alphabet (values alphabet rest)) is
+          ∙ ap (λ k. k ∷ symbols alphabet (values alphabet rest)) (found c alphabet it.0 it.1).1
+          ∙ ap (λ zs. c ∷ zs) (symbols-values alphabet rest (suc at) more)
+      | inr no-place ↦ apart at (grind only (no-place, good))
+    ]

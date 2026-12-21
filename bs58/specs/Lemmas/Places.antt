@@ -1,0 +1,261 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Where characters stand in an alphabet.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.bs58.specs.Base58 use fault, first_bad, leading, place, place_from, symbol, value, values
+from Rattle.bs58.specs.Internal use code
+from native.Bool use eqb, ltb
+from native.List use get_or, get_or-set-ne, get_or-set_same, get_or-take, length, length-take_of_le, set, take
+from std.Bool use cond, true
+from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Either a character has a place, or it has none.
+pub some-or-none : (found : Option ℕ) → ((at : ℕ) × (found ≡ some at)) ⊎ (found ≡ none)
+some-or-none none = inr refl
+some-or-none (some at) = inl (at, refl)
+
+pub apart : (at : ℕ) {A : Type 0} → some at ≡ none → A
+apart at bad = absurd (grind only (bad))
+
+pub same_or : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+same_or a b = grind
+
+-- The place that is found holds the character, and nothing before it does.
+pub found_from : (from c : ℕ) (xs : List ℕ) (at : ℕ) → place_from from c xs ≡ some at
+    → (from ≤ at) × (at < from + length xs) × (get_or xs (at - from) 0 ≡ c)
+found_from from c [] at is = apart at (sym is)
+found_from from c (x ∷ xs) at is =
+    elim (same_or x c) [
+      | inl same ↦
+        let here : from ≡ at = grind only (is, same) in
+        let first : at - from ≡ 0 = omega only (here) in
+        (omega only (here), omega only (here), rw first same)
+      | inr other ↦
+        let more = found_from (suc from) c xs at (grind only (is, other)) in
+        let next : at - from ≡ suc (at - suc from) = omega only (more.0) in
+        (omega only (more.0), omega only (more.1), rw next more.2)
+    ]
+
+omega_same : (n : ℕ) → n - 0 ≡ n
+omega_same n = omega
+
+pub found : (c : ℕ) (xs : List ℕ) (at : ℕ) → place c xs ≡ some at → (at < length xs) × (get_or xs at 0 ≡ c)
+found c xs at is =
+    let it = found_from 0 c xs at is in
+    (omega only (it.1), subst (λ k. get_or xs k 0 ≡ c) (omega_same at) it.2)
+
+missing_here : (from c x : ℕ) (xs : List ℕ) → place_from from c (x ∷ xs) ≡ none
+    → (x ≢ c) × (place_from (suc from) c xs ≡ none)
+missing_here from c x xs is =
+    elim (same_or x c) [
+      | inl same ↦ apart from (grind only (is, same))
+      | inr other ↦ (other, grind only (is, other))
+    ]
+
+pub missing_from : (from c : ℕ) (xs : List ℕ) → place_from from c xs ≡ none → (i : ℕ) → i < length xs
+    → get_or xs i 0 ≢ c
+missing_from from c [] is i inside = absurd (omega only (inside))
+missing_from from c (x ∷ xs) is zero inside = (missing_here from c x xs is).0
+missing_from from c (x ∷ xs) is (suc i) inside =
+    missing_from (suc from) c xs (missing_here from c x xs is).1 i (omega only (inside))
+
+pub missing : (c : ℕ) (xs : List ℕ) → place c xs ≡ none → (i : ℕ) → i < length xs → get_or xs i 0 ≢ c
+missing = missing_from 0
+
+pub absent_from : (from c : ℕ) (xs : List ℕ) → ((i : ℕ) → i < length xs → get_or xs i 0 ≢ c)
+    → place_from from c xs ≡ none
+absent_from from c [] _ = refl
+absent_from from c (x ∷ xs) all =
+    let here : x ≢ c = all 0 omega in
+    let more : place_from (suc from) c xs ≡ none =
+      absent_from (suc from) c xs (λ i inside. all (suc i) (omega only (inside))) in
+    grind only (here, more)
+
+-- ---- The table
+
+pub code_some : (alphabet : List ℕ) (c v : ℕ) → v ≡ code alphabet c → v ≢ 255 → place c alphabet ≡ some v
+code_some alphabet c v is other =
+    elim (some-or-none (place c alphabet)) [
+      | inl it ↦ grind only (it.1, is)
+      | inr no-place ↦ absurd (other (grind only (is, no-place)))
+    ]
+
+pub code_none : (alphabet : List ℕ) (c v : ℕ) → length alphabet ≤ 58 → v ≡ code alphabet c → v ≡ 255
+    → place c alphabet ≡ none
+code_none alphabet c v few is same =
+    elim (some-or-none (place c alphabet)) [
+      | inl it ↦
+        let at : it.0 ≡ 255 = grind only (it.1, is, same) in
+        absurd (omega only (at, (found c alphabet it.0 it.1).0, few))
+      | inr no-place ↦ no-place
+    ]
+
+-- ---- One more character
+
+snoc_from : (from c x : ℕ) (xs : List ℕ) → place_from from c xs ≡ none
+    → place_from from c (xs ++ [ x ]) ≡ cond (eqb x c) (some (from + length xs)) none
+snoc_from from c x [] is =
+    let same : from ≡ from + 0 = omega in
+    ap (λ k. cond (eqb x c) (some k) none) same
+snoc_from from c x (y ∷ xs) is =
+    let here = missing_here from c y xs is in
+    let more = snoc_from (suc from) c x xs here.1 in
+    let count : suc from + length xs ≡ from + suc (length xs) = omega in
+    grind only (here.0, more, count)
+
+keeps_from : (from c x at : ℕ) (xs : List ℕ) → place_from from c xs ≡ some at
+    → place_from from c (xs ++ [ x ]) ≡ some at
+keeps_from from c x at [] is = apart at (sym is)
+keeps_from from c x at (y ∷ xs) is =
+    elim (same_or y c) [
+      | inl same ↦ grind only (same, is)
+      | inr other ↦
+        let more : place_from (suc from) c (xs ++ [ x ]) ≡ some at =
+          keeps_from (suc from) c x at xs (grind only (other, is)) in
+        grind only (other, more)
+    ]
+
+abbrev by_code : Option ℕ → ℕ
+by_code none = 255
+by_code (some digit) = digit
+
+-- The table after one more character that had no place yet.
+pub code-next : (xs : List ℕ) (x c i : ℕ) (table : List ℕ) → length xs ≡ i → place x xs ≡ none
+    → x < length table
+    → get_or table c 0 ≡ code xs c
+    → get_or (set table x i) c 0 ≡ code (xs ++ [ x ]) c
+code-next xs x c i table size new inside is =
+    elim (same_or x c) [
+      | inl same ↦
+        let snoc : place c (xs ++ [ x ]) ≡ some (length xs) =
+          snoc_from 0 c x xs (subst (λ k. place k xs ≡ none) same new)
+            ∙ grind only (same) in
+        let left : get_or (set table x i) c 0 ≡ i =
+          subst (λ k. get_or (set table x i) k 0 ≡ i) same (get_or-set_same table x i 0 inside) in
+        left ∙ sym size ∙ sym (ap by_code snoc)
+      | inr other ↦
+        get_or-set-ne table x c i 0 other ∙ is
+          ∙ ap by_code
+              (elim (some-or-none (place c xs)) [
+                | inl it ↦ it.1 ∙ sym (keeps_from 0 c x it.0 xs it.1)
+                | inr no-place ↦ no-place ∙ sym (snoc_from 0 c x xs no-place ∙ grind only (other))
+              ])
+    ]
+
+-- ---- Valid alphabets
+
+abbrev pub Valid : List ℕ → Type 0
+Valid alphabet = fault [] alphabet ≡ none
+
+pub fault_at : (seen rest : List ℕ) → fault seen rest ≡ none → (i : ℕ) → i < length rest
+    → (get_or rest i 0 < 128) × (place (get_or rest i 0) (seen ++ take i rest) ≡ none)
+fault_at seen [] _ i inside = absurd (omega only (inside))
+fault_at seen (c ∷ rest) is zero inside =
+    elim (some-or-none (place c seen)) [
+      | inl it ↦ absurd (grind only (is, it.1))
+      | inr new ↦ (grind only (is), ap (place c) (append-nil seen) ∙ new)
+    ]
+fault_at seen (c ∷ rest) is (suc i) inside =
+    elim (some-or-none (place c seen)) [
+      | inl it ↦ absurd (grind only (is, it.1))
+      | inr new ↦
+        let more = fault_at (seen ++ [ c ]) rest (grind only (is, new)) i (omega only (inside)) in
+        (more.0, ap (place (get_or rest i 0)) (sym (append_assoc seen [ c ] (take i rest))) ∙ more.1)
+    ]
+
+pub is_ascii : (alphabet : List ℕ) → Valid alphabet → (i : ℕ) → i < length alphabet → get_or alphabet i 0 < 128
+is_ascii alphabet valid i inside = (fault_at [] alphabet valid i inside).0
+
+pub distinct : (alphabet : List ℕ) → Valid alphabet → (i j : ℕ) → i < j → j < length alphabet
+    → get_or alphabet i 0 ≢ get_or alphabet j 0
+distinct alphabet valid i j before inside =
+    let gone = missing (get_or alphabet j 0) (take j alphabet) (fault_at [] alphabet valid j inside).1 i
+      (omega only (before, inside, length-take_of_le j alphabet (omega only (inside)))) in
+    λ same. gone (get_or-take j alphabet i 0 before ∙ same)
+
+pub place-ascii : (alphabet : List ℕ) (c : ℕ) → Valid alphabet → 128 ≤ c → place c alphabet ≡ none
+place-ascii alphabet c valid big =
+    elim (some-or-none (place c alphabet)) [
+      | inl it ↦
+        let at = found c alphabet it.0 it.1 in
+        absurd (omega only (is_ascii alphabet valid it.0 at.0, at.1, big))
+      | inr no-place ↦ no-place
+    ]
+
+-- The place of a digit's character is the digit.
+pub place-symbol : (alphabet : List ℕ) (digit : ℕ) → Valid alphabet → digit < length alphabet
+    → place (symbol alphabet digit) alphabet ≡ some digit
+place-symbol alphabet digit valid inside =
+    elim (some-or-none (place (symbol alphabet digit) alphabet)) [
+      | inl it ↦
+        let at = found (symbol alphabet digit) alphabet it.0 it.1 in
+        let cases : (it.0 < digit) ⊎ (it.0 ≡ digit) ⊎ (digit < it.0) = omega in
+        elim cases [
+          | inl before ↦ absurd (distinct alphabet valid it.0 digit before inside at.1)
+          | inr (inl same) ↦ it.1 ∙ ap some same
+          | inr (inr after) ↦ absurd (distinct alphabet valid digit it.0 after at.0 (sym at.1))
+        ]
+      | inr no-place ↦ absurd (missing (symbol alphabet digit) alphabet no-place digit inside refl)
+    ]
+
+-- ---- Texts
+
+pub good-snoc : (alphabet : List ℕ) (at : ℕ) (text : List ℕ) (c : ℕ) {digit : ℕ}
+    → first_bad alphabet at text ≡ none
+    → place c alphabet ≡ some digit
+    → first_bad alphabet at (text ++ [ c ]) ≡ none
+good-snoc alphabet at [] c is known = grind only (known)
+good-snoc alphabet at (x ∷ text) c is known =
+    elim (some-or-none (place x alphabet)) [
+      | inl it ↦
+        let more = good-snoc alphabet (suc at) text c (grind only (is, it.1)) known in
+        grind only (more, it.1)
+      | inr no-place ↦ apart at (grind only (is, no-place))
+    ]
+
+pub bad-here : (alphabet : List ℕ) (at : ℕ) (text rest : List ℕ) (c : ℕ)
+    → first_bad alphabet at text ≡ none
+    → place c alphabet ≡ none
+    → first_bad alphabet at (text ++ c ∷ rest) ≡ some (at + length text)
+bad-here alphabet at [] rest c is bad =
+    let same : at ≡ at + 0 = omega in
+    grind only (bad, same)
+bad-here alphabet at (x ∷ text) rest c is bad =
+    elim (some-or-none (place x alphabet)) [
+      | inl it ↦
+        let more = bad-here alphabet (suc at) text rest c (grind only (is, it.1)) bad in
+        let count : suc at + length text ≡ at + suc (length text) = omega in
+        grind only (more, it.1, count)
+      | inr no-place ↦ apart at (grind only (is, no-place))
+    ]
+
+-- The characters that stand for 0 are the alphabet's first.
+value-zero : (alphabet : List ℕ) (c digit : ℕ) → 0 < length alphabet → place c alphabet ≡ some digit
+    → eqb digit 0 ≡ eqb c (symbol alphabet 0)
+value-zero [] c digit some-there _ = absurd (omega only (some-there))
+value-zero (x ∷ rest) c digit _ is =
+    elim (same_or x c) [
+      | inl same ↦ grind only (is, same)
+      | inr other ↦
+        let after : 1 ≤ digit = (found_from 1 c rest digit (grind only (is, other))).0 in
+        grind only (other, after)
+    ]
+
+pub leading-values : (alphabet : List ℕ) (at : ℕ) (text : List ℕ) → 0 < length alphabet
+    → first_bad alphabet at text ≡ none
+    → leading 0 (values alphabet text) ≡ leading (symbol alphabet 0) text
+leading-values alphabet at [] _ _ = refl
+leading-values alphabet at (c ∷ text) any is =
+    elim (some-or-none (place c alphabet)) [
+      | inl it ↦
+        let more = leading-values alphabet (suc at) text any (grind only (is, it.1)) in
+        let zero-or = value-zero alphabet c it.0 any it.1 in
+        let digit : value alphabet c ≡ it.0 = grind only (it.1) in
+        rw (digit, zero-or, more) refl
+      | inr no-place ↦ apart at (grind only (is, no-place))
+    ]

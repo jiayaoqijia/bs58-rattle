@@ -1,0 +1,12 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the contracts, for callers.
+
+pub mod Digits
+pub mod Lists
+pub mod Places
+pub mod Whole
+pub mod Alphabets
+pub mod Checks
+pub mod Laws

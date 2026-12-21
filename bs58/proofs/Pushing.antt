@@ -1,0 +1,180 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The steps of `push`: a carry goes through the digits, and then makes new ones.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bs58.specs.Lemmas.Digits use
+    below-append, is_lowest_of_reach, long_of_reach, low-snoc, low_below, lowest-low, lowest_below, lowest_reaches
+from Rattle.bs58.specs use Below, Carried, Holds, IsLowest, low, lowest
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_take, drop_next, take_next, written_next
+from native.List use drop, drop-drop, drop-set_of_lt, get_elem?, length, length-take_of_le, set, take, take-length
+from native.Nat use div-lt_iff_lt-mul, mod-add-div, mod-lt, mul-le-mul_left, mul-le-mul_right, one-le-pow, pow-suc
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub below_at : (b : ℕ) (xs : List ℕ) (i : ℕ) {v : ℕ} → Below b xs → get_elem? xs i ≡ some v → v < b
+below_at b [] i _ at = grind
+below_at b (x ∷ xs) zero all at = grind
+below_at b (x ∷ xs) (suc i) all at = below_at b xs i all.1 at
+
+pub drop-more : (xs ys : List ℕ) (i : ℕ) → drop i xs ≡ drop i ys → drop (i + 1) xs ≡ drop (i + 1) ys
+drop-more xs ys i same = sym (drop-drop 1 i xs) ∙ ap (drop 1) same ∙ drop-drop 1 i ys
+
+scaled : (L T d q b c m n L′ T′ : ℕ) → L′ ≡ L + T * d → T′ ≡ T * b → T * (d + b * q) ≡ T * (c + m)
+    → L + T * c + T * m ≡ n
+    → L′ + T′ * q ≡ n
+scaled L T d q b c m n L′ T′ one two split is = rw (one, two) (omega only (split, is))
+
+-- One digit is written, and the carry goes on.
+pub carried : (b n : ℕ) (now : List ℕ) (i carry more : ℕ) → 2 ≤ b → i < length now
+    → Below b (take i now)
+    → low b (take i now) + b ^ i * carry + b ^ i * more ≡ n
+    → Carried b n (set now i ((carry + more) % b)) (i + 1) ((carry + more) / b)
+carried b n now i carry more two inside all is =
+    let whole = carry + more in
+    let digit = whole % b in
+    let written : take (i + 1) (set now i digit) ≡ take i now ++ [ digit ] = written_next now i digit inside in
+    let size : length (take i now) ≡ i = length-take_of_le i now (omega only (inside)) in
+    let value : low b (take i now ++ [ digit ]) ≡ low b (take i now) + b ^ i * digit =
+      low-snoc b (take i now) digit ∙ ap (λ k. low b (take i now) + b ^ k * digit) size in
+    let split : b ^ i * (digit + b * (whole / b)) ≡ b ^ i * whole = ap (λ k. b ^ i * k) (mod-add-div whole b) in
+    let one-more : i + 1 ≡ suc i = omega in
+    let power : b ^ (i + 1) ≡ b ^ i * b = ap (λ k. b ^ k) one-more ∙ pow-suc b i in
+    ( subst (Below b) (sym written)
+        (below-append b (take i now) [ digit ] all (mod-lt whole {m = b} (omega only (two)), tt))
+    , ap (λ xs. low b xs + b ^ (i + 1) * (whole / b)) written
+      ∙ scaled (low b (take i now)) (b ^ i) digit (whole / b) b carry more n (low b (take i now ++ [ digit ]))
+        (b ^ (i + 1)) value power split is )
+
+-- A digit times `from` goes in with the carry, and the carry stays below `from`.
+pub scale-step : (b from digit : ℕ) (old now : List ℕ) (i carry v : ℕ) → 2 ≤ b
+    → length now ≡ length old
+    → get_elem? now i ≡ some v
+    → v < b
+    → carry < from
+    → Carried b (low b (take i old) * from + digit) now i carry
+    → drop i now ≡ drop i old
+    → (Carried b (low b (take (i + 1) old) * from + digit) (set now i ((carry + v * from) % b)) (i + 1)
+        ((carry + v * from) / b))
+      × (drop (i + 1) (set now i ((carry + v * from) % b)) ≡ drop (i + 1) old)
+      × ((carry + v * from) / b < from)
+scale-step b from digit old now i carry v two lengths at small under is rest =
+    let inside : i < length now = at_bound now i at in
+    let first : drop i now ≡ v ∷ drop (i + 1) now = drop_next now i at in
+    let there : get_elem? old i ≡ some v =
+      sym (at_drop old i) ∙ sym (ap (λ xs. get_elem? xs 0) rest) ∙ at_drop now i ∙ at in
+    let size : length (take i old) ≡ i = length-take_of_le i old (omega only (inside, lengths)) in
+    let value : low b (take (i + 1) old) ≡ low b (take i old) + b ^ i * v =
+      ap (low b) (take_next old i there) ∙ low-snoc b (take i old) v
+        ∙ ap (λ k. low b (take i old) + b ^ k * v) size in
+    let sum : low b (take i now) + b ^ i * carry + b ^ i * (v * from) ≡ low b (take (i + 1) old) * from + digit =
+      rw value (omega only (is.1)) in
+    let most : (v + 1) * from ≤ b * from = mul-le-mul_right from (omega only (small)) in
+    ( carried b (low b (take (i + 1) old) * from + digit) now i carry (v * from) two inside is.0 sum
+    , drop-set_of_lt (i + 1) now i ((carry + v * from) % b) (omega) ∙ drop-more now old i rest
+    , (div-lt_iff_lt-mul (omega only (two))).1 (omega only (most, under)) )
+
+-- One more digit comes from the carry alone.
+pub grow-step : (b n : ℕ) (old now : List ℕ) (next carry : ℕ) → 2 ≤ b
+    → length now ≡ length old
+    → next < length old
+    → 0 < carry
+    → Carried b n now next carry
+    → drop next now ≡ drop next old
+    → (Carried b n (set now next (carry % b)) (next + 1) (carry / b))
+      × (drop (next + 1) (set now next (carry % b)) ≡ drop (next + 1) old)
+      × (b ^ next ≤ n)
+grow-step b n old now next carry two lengths room left is rest =
+    let same : carry + 0 ≡ carry = omega in
+    let sum : low b (take next now) + b ^ next * carry + b ^ next * 0 ≡ n = omega only (is.1) in
+    let once : b ^ next * 1 ≤ b ^ next * carry = mul-le-mul_left (b ^ next) left in
+    ( subst (λ c. Carried b n (set now next (c % b)) (next + 1) (c / b)) same
+        (carried b n now next carry 0 two (omega only (room, lengths)) is.0 sum)
+    , drop-set_of_lt (next + 1) now next (carry % b) omega ∙ drop-more now old next rest
+    , omega only (once, is.1) )
+
+-- Where there is no carry left, the digits are those of the number.
+pub grown : (b n : ℕ) (old now : List ℕ) (next carry : ℕ) → 2 ≤ b
+    → length now ≡ length old
+    → next ≤ length old
+    → carry ≡ 0
+    → Carried b n now next carry
+    → drop next now ≡ drop next old
+    → (0 < next → b ^ (next - 1) ≤ n)
+    → Holds b n old now (some next)
+grown b n old now next carry two lengths room done is rest reach =
+    let xs = take next now in
+    let size : length xs ≡ next = length-take_of_le next now (omega only (room, lengths)) in
+    let value : low b xs ≡ n = omega only (is.1, ap (λ c. b ^ next * c) done) in
+    let far : 0 < length xs → b ^ (length xs - 1) ≤ low b xs =
+      λ any. rw (size, value) (reach (omega only (any, size))) in
+    let same : xs ≡ lowest b n =
+      sym (lowest-low b xs two (is_lowest_of_reach b xs two is.0 far)) ∙ ap (lowest b) value in
+    (sym size ∙ ap length same, room, same, rest)
+
+pub start-reach : (b index from digit : ℕ) (old : List ℕ) → 2 ≤ b → index ≤ length old
+    → digit < from
+    → IsLowest b (take index old)
+    → 0 < index
+    → b ^ (index - 1) ≤ low b (take index old) * from + digit
+start-reach b index from digit old two room small held any =
+    let xs = take index old in
+    let size : length xs ≡ index = length-take_of_le index old room in
+    let far : b ^ (length xs - 1) ≤ low b xs = lowest_reaches b xs two held (omega only (any, size)) in
+    let once : low b xs * 1 ≤ low b xs * from = mul-le-mul_left (low b xs) (omega only (small)) in
+    omega only (subst (λ k. b ^ (k - 1) ≤ low b xs) size far, once)
+
+pub no-room : (b n : ℕ) (old new : List ℕ) (now : List ℕ) (next carry : ℕ) → 2 ≤ b
+    → next ≡ length old
+    → 0 < carry
+    → Carried b n now next carry
+    → Holds b n old new none
+no-room b n old new now next carry two full left is =
+    let once : b ^ next * 1 ≤ b ^ next * carry = mul-le-mul_left (b ^ next) left in
+    subst (λ k. k < length (lowest b n)) full (long_of_reach b n next two (omega only (once, is.1)))
+
+-- ---- The same in the shape of the goals
+
+-- The next digit of the old number is below the base.
+pub below_next : (b : ℕ) (old now : List ℕ) (i index v : ℕ) → IsLowest b (take index old) → i < index
+    → length now ≡ length old
+    → get_elem? now i ≡ some v
+    → drop i now ≡ drop i old
+    → v < b
+below_next b old now i index v held more lengths at rest =
+    let there : get_elem? old i ≡ some v =
+      sym (at_drop old i) ∙ sym (ap (λ xs. get_elem? xs 0) rest) ∙ at_drop now i ∙ at in
+    below_at b (take index old) i (lowest_below b (take index old) held) (at_take old index i more ∙ there)
+
+pub under-most : (b from v carry : ℕ) → v < b → carry < from → carry + v * from < from * b
+under-most b from v carry small under =
+    let most : (v + 1) * from ≤ b * from = mul-le-mul_right from (omega only (small)) in
+    omega only (most, under)
+
+pub scale-next : (b from index : ℕ) (n : ℕ → ℕ) (old now : List ℕ) (i whole i′ whole′ carry′ : ℕ) → i < index
+    → i′ ≡ i + 1
+    → whole′ ≡ whole
+    → carry′ ≡ whole′ / b
+    → (Carried b (n (i + 1)) (set now i (whole % b)) (i + 1) (whole / b))
+      × (drop (i + 1) (set now i (whole % b)) ≡ drop (i + 1) old)
+      × (whole / b < from)
+    → (i′ ≤ index) × (carry′ < from) × Carried b (n i′) (set now i (whole′ % b)) i′ carry′
+      × (drop i′ (set now i (whole′ % b)) ≡ drop i′ old)
+scale-next b from index n old now i whole i′ whole′ carry′ more is same divided step =
+    rw (divided, same, is) (omega only (more), step.2, step.0, step.1)
+
+pub grow-next : (b n : ℕ) (old now : List ℕ) (next carry next′ carry′ : ℕ) → next < length old
+    → next′ ≡ next + 1
+    → carry′ ≡ carry / b
+    → (Carried b n (set now next (carry % b)) (next + 1) (carry / b))
+      × (drop (next + 1) (set now next (carry % b)) ≡ drop (next + 1) old)
+      × (b ^ next ≤ n)
+    → (next′ ≤ length old) × Carried b n (set now next (carry % b)) next′ carry′
+      × (drop next′ (set now next (carry % b)) ≡ drop next′ old)
+      × (0 < next′ → b ^ (next′ - 1) ≤ n)
+grow-next b n old now next carry next′ carry′ room is divided step =
+    let back : next ≡ next + 1 - 1 = omega in
+    rw (divided, is) (omega only (room), step.0, step.1, λ _. subst (λ k. b ^ k ≤ n) back step.2)

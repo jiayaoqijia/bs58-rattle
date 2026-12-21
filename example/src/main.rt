@@ -1,0 +1,58 @@
+// Copyright 2026 The bs58-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reads and writes Base58 text, and proves something about a function that does.
+
+#![targets("x86_64-linux")]
+
+use bs58::decode::Error;
+use bs58::Alphabet;
+
+ghost { from Rattle.bs58.specs use IsAlphabet, encode, read };
+
+/// The same bytes in another alphabet. The contract says that the new text stands for the bytes that the old one
+/// stood for.
+#[total]
+pub fn translate(text: &[u8], from: &Alphabet, to: &Alphabet) -> Result<Vec<u8>, Error>
+    requires { IsAlphabet to.now }
+    ensures {
+        elim (read from.now text.now) [
+          | Ok bytes ↦ (written : List ℕ) × (result ≡ Ok written) × (read to.now written ≡ Ok bytes)
+          | Err error ↦ result ≡ Err error
+        ]
+    }
+{
+    match bs58::decode(text).with_alphabet(from).into_vec() {
+        Ok(bytes) => Ok(bs58::encode(bytes).with_alphabet(to).into_vec()),
+        Err(error) => Err(error),
+    }
+}
+
+#[unconfined]
+fn main() {
+    assert!(bs58::encode("Hello World!").into_string() == "2NEpo7TZRRrLZSi2U");
+    assert!(bs58::decode("2NEpo7TZRRrLZSi2U").into_vec() == Ok(b"Hello World!".to_vec()));
+    assert!(bs58::encode(&[0, 0, 40, 127, 180, 205]).into_string() == "11233QC4");
+
+    assert!(bs58::decode("1230").into_vec() == Err(Error::InvalidCharacter { character: '0', index: 3 }));
+    assert!(bs58::decode("12é").into_vec() == Err(Error::NonAsciiCharacter { index: 2 }));
+
+    let mut bytes = [0xFF; 8];
+    assert!(bs58::decode("11233QC4").onto(&mut bytes) == Ok(6));
+    assert!(bytes == [0, 0, 40, 127, 180, 205, 0xFF, 0xFF]);
+    assert!(bs58::decode("11233QC4").onto(&mut bytes[..5]) == Err(Error::BufferTooSmall));
+
+    let text = bs58::encode(&[1, 2, 3]).with_check_version(5).into_string();
+    assert!(bs58::decode(&text).with_check(Some(5)).into_vec() == Ok(vec![5, 1, 2, 3]));
+    assert!(
+        bs58::decode(&text).with_check(Some(6)).into_vec() == Err(Error::InvalidVersion { ver: 5, expected_ver: 6 })
+    );
+    println!("{}", text);
+
+    for text in ["11233QC4", "11O33QC4"] {
+        match translate(text.as_bytes(), Alphabet::BITCOIN, Alphabet::RIPPLE) {
+            Ok(text) => println!("{}", String::from_utf8_lossy(&text)),
+            Err(error) => println!("{}: {}", text, error),
+        }
+    }
+}

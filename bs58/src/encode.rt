@@ -1,0 +1,312 @@
+// Copyright 2026 The bs58-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Bytes to text.
+
+use crate::decode::checksum_of;
+use crate::digits;
+use crate::{Alphabet, Check, CHECKSUM_LEN};
+use std::fmt;
+
+/// Why bytes can't be encoded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Error {
+    /// The output has no room for the text.
+    BufferTooSmall,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Error::BufferTooSmall => {
+                write!(f, "buffer provided to encode base58 string into was too small")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Where a text can be written. The Rust crate passes a closure to such a type, and here it gets the bytes.
+pub trait EncodeTarget {
+    /// What is true of the target if `text` was written to it with this result.
+    ghost takes: { Self → (text : List ℕ) → Result ℕ types.encode-Error → Type 0 };
+
+    /// Writes the text of `input`, and says how long it is.
+    fn encode_with(self, input: &[u8], alpha: &Alphabet) -> Result<usize, Error>
+        ensures { takes self (specs.encode alpha.now input.now) result };
+}
+
+/// A slice is written from its beginning.
+impl EncodeTarget for &mut [u8] {
+    ghost takes = { λ it text result. specs.EncodedInto text it.old it.new result };
+
+    #[inline]
+    fn encode_with(self, input: &[u8], alpha: &Alphabet) -> Result<usize, Error> {
+        encode_into(input, self, alpha)
+    }
+}
+
+/// So is an array.
+impl<const N: usize> EncodeTarget for &mut [u8; N] {
+    ghost takes = { λ it text result. specs.EncodedInto text it.old it.new result };
+
+    #[inline]
+    fn encode_with(self, input: &[u8], alpha: &Alphabet) -> Result<usize, Error> {
+        encode_into(input, self, alpha)
+    }
+}
+
+/// A `Vec` gets the text at its end.
+impl EncodeTarget for &mut Vec<u8> {
+    ghost takes = { λ it text result. (result ≡ Ok (length text)) × (it.new ≡ it.old ++ text) };
+
+    #[inline]
+    fn encode_with(self, input: &[u8], alpha: &Alphabet) -> Result<usize, Error> {
+        Ok(append(input, self, alpha))
+    }
+}
+
+/// So does a `String`.
+impl EncodeTarget for &mut String {
+    ghost takes = { λ it text result. (result ≡ Ok (length text)) × (it.new ≡ it.old ++ text) };
+
+    #[inline]
+    fn encode_with(self, input: &[u8], alpha: &Alphabet) -> Result<usize, Error> {
+        let text = to_string(input, alpha);
+        self.push_str(&text);
+        Ok(text.len())
+    }
+}
+
+/// What to encode, and how.
+#[derive(Drop)]
+pub struct EncodeBuilder<'a, I: AsRef<[u8]> + Drop> {
+    pub(crate) input: I,
+    pub(crate) alpha: &'a Alphabet,
+    pub(crate) check: Check,
+}
+
+impl<'a, I: AsRef<[u8]> + Drop> EncodeBuilder<'a, I> {
+    /// The same as `bs58::encode`, with the alphabet.
+    #[inline]
+    pub fn new(input: I, alpha: &'a Alphabet) -> EncodeBuilder<'a, I>
+        ensures { (result.input ≡ input) × (result.alpha.now ≡ alpha.now) × (result.check ≡ types.Disabled) }
+    {
+        EncodeBuilder { input, alpha, check: Check::Disabled }
+    }
+
+    /// Another alphabet.
+    #[inline]
+    pub fn with_alphabet(self, alpha: &'a Alphabet) -> EncodeBuilder<'a, I>
+        ensures { (result.input ≡ self.input) × (result.alpha.now ≡ alpha.now) × (result.check ≡ self.check) }
+    {
+        EncodeBuilder { alpha, ..self }
+    }
+
+    /// Puts the checksum of Base58Check behind the bytes.
+    #[inline]
+    pub fn with_check(self) -> EncodeBuilder<'a, I>
+        ensures {
+            (result.input ≡ self.input) × (result.alpha.now ≡ self.alpha.now)
+            × (result.check ≡ types.Enabled None)
+        }
+    {
+        EncodeBuilder { check: Check::Enabled(None), ..self }
+    }
+
+    /// The same with a version in front.
+    #[inline]
+    pub fn with_check_version(self, expected_ver: u8) -> EncodeBuilder<'a, I>
+        ensures {
+            (result.input ≡ self.input) × (result.alpha.now ≡ self.alpha.now)
+            × (result.check ≡ types.Enabled (Some expected_ver))
+        }
+    {
+        EncodeBuilder { check: Check::Enabled(Some(expected_ver)), ..self }
+    }
+
+    /// Puts the checksum of CB58 behind the bytes, and a version in front if there is one.
+    #[inline]
+    pub fn as_cb58(self, expected_ver: Option<u8>) -> EncodeBuilder<'a, I>
+        ensures {
+            (result.input ≡ self.input) × (result.alpha.now ≡ self.alpha.now)
+            × (result.check ≡ types.CB58 expected_ver)
+        }
+    {
+        EncodeBuilder { check: Check::CB58(expected_ver), ..self }
+    }
+
+    /// The text as a `String`.
+    #[inline]
+    pub fn into_string(self) -> String
+        ensures {
+            (bytes : List ℕ) × I-AsSlice.as_ref_gives self.input bytes
+            × (result ≡ specs.encode self.alpha.now (specs.checked self.check bytes))
+        }
+    {
+        let EncodeBuilder { input, alpha, check } = self;
+        match check {
+            Check::Disabled => to_string(input.as_ref(), alpha),
+            _ => to_string(&signed(input.as_ref(), check), alpha),
+        }
+    }
+
+    /// The text as a `Vec` of its bytes.
+    #[inline]
+    pub fn into_vec(self) -> Vec<u8>
+        ensures {
+            (bytes : List ℕ) × I-AsSlice.as_ref_gives self.input bytes
+            × (result ≡ specs.encode self.alpha.now (specs.checked self.check bytes))
+        }
+    {
+        let EncodeBuilder { input, alpha, check } = self;
+        match check {
+            Check::Disabled => to_vec(input.as_ref(), alpha),
+            _ => to_vec(&signed(input.as_ref(), check), alpha),
+        }
+    }
+
+    /// Writes the text to `output`, and says how long it is. A `Vec` and a `String` get it at their end, and a
+    /// slice or an array at its beginning, if it has room for the whole text.
+    #[inline]
+    pub fn onto<T: EncodeTarget>(self, output: T) -> Result<usize, Error>
+        ensures {
+            (bytes : List ℕ) × I-AsSlice.as_ref_gives self.input bytes
+            × T-EncodeTarget.takes output (specs.encode self.alpha.now (specs.checked self.check bytes)) result
+        }
+    {
+        let EncodeBuilder { input, alpha, check } = self;
+        match check {
+            Check::Disabled => output.encode_with(input.as_ref(), alpha),
+            _ => output.encode_with(&signed(input.as_ref(), check), alpha),
+        }
+    }
+}
+
+/// The version, the bytes and their checksum.
+fn signed(input: &[u8], check: Check) -> Vec<u8>
+    ensures { result ≡ specs.checked check input.now }
+{
+    let mut bytes = Vec::with_capacity(input.len().saturating_add(CHECKSUM_LEN + 1));
+    match check {
+        Check::Enabled(Some(version)) => bytes.push(version),
+        Check::CB58(Some(version)) => bytes.push(version),
+        _ => {}
+    }
+    bytes.extend_from_slice(input);
+    if let Check::Disabled = check {
+        return bytes;
+    }
+    let checksum = checksum_of(&bytes, check);
+    bytes.extend_from_slice(&checksum);
+    bytes
+}
+
+fn to_string(input: &[u8], alpha: &Alphabet) -> String
+    ensures { result ≡ specs.encode alpha.now input.now }
+{
+    // All of them are ASCII.
+    alpha.characters();
+    match String::from_utf8(to_vec(input, alpha)) {
+        Ok(text) => text,
+        Err(_) => unreachable!(),
+    }
+}
+
+fn to_vec(input: &[u8], alpha: &Alphabet) -> Vec<u8>
+    ensures { result ≡ specs.encode alpha.now input.now }
+{
+    let mut output = Vec::new();
+    append(input, &mut output, alpha);
+    output
+}
+
+/// Adds the text at the end of a `Vec`, and says how long it is.
+fn append(input: &[u8], output: &mut Vec<u8>, alpha: &Alphabet) -> usize
+    ensures {
+        (result ≡ length (specs.encode alpha.now input.now))
+        × (output.new ≡ output.old ++ specs.encode alpha.now input.now)
+    }
+{
+    let original = output.len();
+    // A digit of base 58 is worth more than two thirds of a byte.
+    let most = input.len() + (input.len() + 1) / 2;
+    output.extend_with_copies(0, most);
+    match encode_into(input, output.as_mut_slice().split_at_mut(original).1, alpha) {
+        Ok(len) => {
+            output.truncate(original + len);
+            len
+        }
+        Err(_) => unreachable!(),
+    }
+}
+
+/// Writes the text to the beginning of a slice.
+pub(crate) fn encode_into(input: &[u8], output: &mut [u8], alpha: &Alphabet) -> Result<usize, Error>
+    ensures { specs.EncodedInto (specs.encode alpha.now input.now) output.old output.new result }
+{
+    let index = match text_digits(input, output) {
+        Some(index) => index,
+        None => return Err(Error::BufferTooSmall),
+    };
+    let end = match digits::push_zeros(output, index, digits::leading(input, 0)) {
+        Some(end) => end,
+        None => return Err(Error::BufferTooSmall),
+    };
+    let text = output.split_at_mut(end).0;
+    translate(text, alpha);
+    text.reverse();
+    Ok(end)
+}
+
+/// Writes the digits of the number that the bytes are, the lowest first.
+fn text_digits(input: &[u8], output: &mut [u8]) -> Option<usize>
+    ensures { specs.Holds 58 (specs.number 256 input.now) output.old output.new result }
+{
+    let mut index = 0;
+    let mut i = 0;
+    'groups: while i < input.len() {
+        // Up to seven bytes go in at once.
+        let (digit, from, end) = gather(input, i);
+        match digits::push::<58>(output, index, digit, from) {
+            Some(next) => index = next,
+            None => return None,
+        }
+        i = end;
+    }
+    Some(index)
+}
+
+/// 256 to the power of 6.
+const SCALE: usize = 281_474_976_710_656;
+
+/// Reads up to seven bytes from `start` on. The result is their number, 256 to the power of how many they are,
+/// and where they end.
+#[inline(always)]
+fn gather(input: &[u8], start: usize) -> (usize, usize, usize)
+    requires { start < length input.now }
+    ensures { specs.Taken input.now start result.0 result.1 result.2 }
+{
+    let mut digit = 0;
+    let mut from = 1;
+    let mut i = start;
+    'bytes: while i < input.len() && from <= SCALE {
+        digit = digit * 256 + input[i] as usize;
+        from *= 256;
+        i += 1;
+    }
+    (digit, from, i)
+}
+
+/// Replaces each digit by its character.
+fn translate(text: &mut [u8], alpha: &Alphabet)
+    requires { specs.Below 58 text.old }
+    ensures { text.new ≡ specs.symbols alpha.now text.old }
+{
+    let mut i = 0;
+    'digits: while i < text.len() {
+        text[i] = alpha.encode[text[i] as usize];
+        i += 1;
+    }
+}

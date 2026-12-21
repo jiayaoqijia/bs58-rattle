@@ -1,0 +1,90 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts of the steps inside this crate say. The public functions' contracts don't mention it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bs58.specs.Base58 use first_bad, lowest_first, number, place, refusal, values
+from Rattle.bs58.types use decode-Error
+from RattleGenerated.Prelude use Err, Ok, Result, ⊤
+from native.List use drop, get_or, length, replicate, take
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- The table that an alphabet keeps: a character's digit, and 255 for a character that has none.
+abbrev pub code : (alphabet : List ℕ) (c : ℕ) → ℕ
+code alphabet c = elim (place c alphabet) [ none ↦ 255 | some digit ↦ digit ]
+
+abbrev pub zeros : ℕ → List ℕ
+zeros count = replicate count 0
+
+-- The number that digits write, with the lowest first.
+abbrev pub low : (base : ℕ) → List ℕ → ℕ
+low base [] = 0
+low base (digit ∷ rest) = digit + base * low base rest
+
+abbrev pub lowest : (base n : ℕ) → List ℕ
+lowest base n = lowest_first base n n
+
+abbrev pub Below : (base : ℕ) → List ℕ → Type 0
+Below base [] = ⊤
+Below base (digit ∷ rest) = (digit < base) × Below base rest
+
+-- The digits are those of their number: each is below the base, and the last isn't 0. So no end of them
+-- writes 0.
+abbrev pub IsLowest : (base : ℕ) → List ℕ → Type 0
+IsLowest base [] = ⊤
+IsLowest base (digit ∷ rest) = (digit < base) × (0 < digit + base * low base rest) × IsLowest base rest
+
+-- A buffer was `old` and is `new`, and has the digits of `n` at its front. Without a result it was too short.
+abbrev pub Holds : (base n : ℕ) (old new : List ℕ) → Option ℕ → Type 0
+Holds base n old new none = length old < length (lowest base n)
+Holds base n old new (some next) =
+    (next ≡ length (lowest base n)) × (next ≤ length old) × (take next new ≡ lowest base n)
+      × (drop next new ≡ drop next old)
+
+-- The number that the first `count` characters of a text stand for.
+abbrev pub read_to : (alphabet text : List ℕ) (count : ℕ) → ℕ
+read_to alphabet text count = number 58 (values alphabet (take count text))
+
+-- The first `count` characters are in the alphabet.
+abbrev pub GoodTo : (alphabet text : List ℕ) (count : ℕ) → Type 0
+GoodTo alphabet text count = first_bad alphabet 0 (take count text) ≡ none
+
+-- `digit` is what the characters from `start` to `end` stand for, and `scale` is 58 to the power of how many
+-- they are. There is none only if the first isn't in the alphabet.
+abbrev pub Gathered : (alphabet text : List ℕ) (start digit scale end : ℕ) → Type 0
+Gathered alphabet text start digit scale end =
+    (start ≤ end) × (end ≤ length text) × (digit < scale) × (scale * 256 ≤ 2 ^ 63)
+      × (read_to alphabet text end ≡ read_to alphabet text start * scale + digit)
+      × (GoodTo alphabet text start → GoodTo alphabet text end)
+      × (end ≡ start → place (get_or text start 0) alphabet ≡ none)
+
+-- `digit` is the number of the bytes from `start` to `end`, and `scale` is 256 to the power of how many they
+-- are.
+abbrev pub Taken : (bytes : List ℕ) (start digit scale end : ℕ) → Type 0
+Taken bytes start digit scale end =
+    (start < end) × (end ≤ length bytes) × (digit < scale) × (scale * 58 ≤ 2 ^ 63)
+      × (number 256 (take end bytes) ≡ number 256 (take start bytes) * scale + digit)
+
+-- The bytes of a text's number are in a buffer, or the first characters whose number is too large for it, or
+-- the first character that isn't in the alphabet.
+abbrev pub ReadDigits : (alphabet text old new : List ℕ) → Result ℕ decode-Error → Type 0
+ReadDigits alphabet text old new (Ok next) =
+    (first_bad alphabet 0 text ≡ none) × Holds 256 (number 58 (values alphabet text)) old new (some next)
+ReadDigits alphabet text old new (Err error) =
+    ((at : ℕ) × GoodTo alphabet text at × (length old < length (lowest 256 (read_to alphabet text at)))
+      × (error ≡ decode-Error.BufferTooSmall))
+      ⊎ ((at : ℕ) × GoodTo alphabet text at × (at < length text)
+        × (length (lowest 256 (read_to alphabet text at)) ≤ length old)
+        × (place (get_or text at 0) alphabet ≡ none) × (error ≡ refusal (get_or text at 0) at))
+
+-- ---- What the loops keep
+
+-- `n` is the number that a buffer holds after a carry goes in: its first `count` digits are done, and
+-- `carry` is still to be added behind them.
+abbrev pub Carried : (base n : ℕ) (now : List ℕ) (count carry : ℕ) → Type 0
+Carried base n now count carry =
+    Below base (take count now) × (low base (take count now) + base ^ count * carry ≡ n)

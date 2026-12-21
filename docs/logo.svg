@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="bs58-rattle: the number 58 above a check mark, between brackets">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke="#4f6fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 34 H16 V94 H26"/>
+    <path d="M102 34 H112 V94 H102"/>
+  </g>
+  <g fill="none" stroke="#7fa7ff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M57 30 H40 L38.5 47 C42 44.5 45 44 48 44 C54 44 58.5 48 58.5 54 C58.5 60 54 64.5 48 64.5 C43.5 64.5 40 62.5 38 59.5"/>
+    <circle cx="80" cy="38" r="8.5"/>
+    <circle cx="80" cy="55" r="9.5"/>
+  </g>
+  <path d="M50 88 L60 98 L79 77" fill="none" stroke="#5fe3a1" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

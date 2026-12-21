@@ -1,0 +1,106 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What `verify` compares is what the definition compares.
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.bs58.specs use Counted, checksum, same, stripped, version
+from Rattle.bs58.specs.Lemmas.Checks use four, same-four, same-not, strip-any, strip-right, strip-version, strip-wrong
+from Rattle.bs58.specs.Lemmas.Lists use at_is
+from Rattle.bs58.types use Check, decode-Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use drop, get_elem?, get_or, length, length-drop, length-take_of_le, take
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The last four bytes.
+pub backs : (bytes back : List ℕ) (len a b c d : ℕ) → 4 ≤ length bytes → len ≡ length bytes - 4
+    → back ≡ drop len bytes
+    → get_elem? back 0 ≡ some a
+    → get_elem? back 1 ≡ some b
+    → get_elem? back 2 ≡ some c
+    → get_elem? back 3 ≡ some d
+    → drop (length bytes - 4) bytes ≡ [ a, b, c, d ]
+backs bytes back len a b c d long less is one two three last =
+    let whole : back ≡ drop (length bytes - 4) bytes = is ∙ ap (λ k. drop k bytes) less in
+    let size : length back ≡ 4 = ap length whole ∙ length-drop (length bytes - 4) bytes ∙ omega only (long) in
+    sym whole ∙ four back a b c d size one two three last
+
+pub sums : (check : Check) (bytes front sum : List ℕ) (len : ℕ) → len ≡ length bytes - 4 → front ≡ take len bytes
+    → sum ≡ checksum check front
+    → checksum check (take (length bytes - 4) bytes) ≡ sum
+sums check bytes front sum len less is sum-is =
+    sym (sum-is ∙ ap (checksum check) (is ∙ ap (λ k. take k bytes) less))
+
+pub agrees : (sum : List ℕ) (a b c d : ℕ) → length sum ≡ 4 → get_elem? sum 0 ≡ some a → get_elem? sum 1 ≡ some b
+    → get_elem? sum 2 ≡ some c
+    → get_elem? sum 3 ≡ some d
+    → same sum [ a, b, c, d ] ≡ true
+agrees sum a b c d size one two three last =
+    ap (λ xs. same xs [ a, b, c, d ]) (four sum a b c d size one two three last)
+      ∙ same-four a b c d a b c d refl refl refl refl
+
+pub differs : (sum : List ℕ) (a b c d : ℕ) → length sum ≡ 4
+    → ((get_or sum 0 0 ≢ a) ⊎ (get_or sum 1 0 ≢ b)) ⊎ ((get_or sum 2 0 ≢ c) ⊎ (get_or sum 3 0 ≢ d))
+    → same sum [ a, b, c, d ] ≡ false
+differs (x ∷ y ∷ z ∷ w ∷ []) a b c d _ other = same-not x y z w a b c d other
+differs [] a b c d size _ = absurd (omega only (size))
+differs (x ∷ []) a b c d size _ = absurd (omega only (size))
+differs (x ∷ y ∷ []) a b c d size _ = absurd (omega only (size))
+differs (x ∷ y ∷ z ∷ []) a b c d size _ = absurd (omega only (size))
+differs (x ∷ y ∷ z ∷ w ∷ v ∷ more) a b c d size _ = absurd (omega only (size))
+
+tested : (check : Check) (bytes sum back : List ℕ) → checksum check (take (length bytes - 4) bytes) ≡ sum
+    → drop (length bytes - 4) bytes ≡ back
+    → same (checksum check (take (length bytes - 4) bytes)) (drop (length bytes - 4) bytes) ≡ same sum back
+tested check bytes sum back one two = ap (λ xs. same xs (drop (length bytes - 4) bytes)) one ∙ ap (same sum) two
+
+abbrev Count : Type 0
+Count = Result ℕ decode-Error
+
+pub wrong-sum : (check : Check) (bytes sum back : List ℕ) → 4 ≤ length bytes
+    → checksum check (take (length bytes - 4) bytes) ≡ sum
+    → drop (length bytes - 4) bytes ≡ back
+    → same sum back ≡ false
+    → Counted (stripped check bytes) (Err (decode-Error.InvalidChecksum sum back))
+wrong-sum check bytes sum back long one two test =
+    let is : stripped check bytes ≡ Err (decode-Error.InvalidChecksum sum back) =
+      strip-wrong check bytes long (tested check bytes sum back one two ∙ test)
+        ∙ ap (λ xs. Err (decode-Error.InvalidChecksum xs (drop (length bytes - 4) bytes))) one
+        ∙ ap (λ xs. Err (decode-Error.InvalidChecksum sum xs)) two in
+    subst (λ r. Counted r (Err (decode-Error.InvalidChecksum sum back))) (sym is) refl
+
+pub wrong-version : (check : Check) (bytes sum back : List ℕ) (first wanted : ℕ) → 4 ≤ length bytes
+    → checksum check (take (length bytes - 4) bytes) ≡ sum
+    → drop (length bytes - 4) bytes ≡ back
+    → same sum back ≡ true
+    → version check ≡ some wanted
+    → get_or bytes 0 0 ≡ first
+    → first ≢ wanted
+    → Counted (stripped check bytes) (Err (decode-Error.InvalidVersion first wanted))
+wrong-version check bytes sum back first wanted long one two test version-is there other =
+    let is : stripped check bytes ≡ Err (decode-Error.InvalidVersion first wanted) =
+      strip-version check bytes wanted long (tested check bytes sum back one two ∙ test) version-is
+        (λ same. other (sym there ∙ same))
+        ∙ ap (λ k. Err (decode-Error.InvalidVersion k wanted)) there in
+    subst (λ r. Counted r (Err (decode-Error.InvalidVersion first wanted))) (sym is) refl
+
+pub right-sum : (check : Check) (bytes sum back : List ℕ) (len : ℕ) → 4 ≤ length bytes → len ≡ length bytes - 4
+    → checksum check (take (length bytes - 4) bytes) ≡ sum
+    → drop (length bytes - 4) bytes ≡ back
+    → same sum back ≡ true
+    → ((wanted : ℕ) × (version check ≡ some wanted) × (get_or bytes 0 0 ≡ wanted)) ⊎ (version check ≡ none)
+    → Counted (stripped check bytes) (Ok len)
+right-sum check bytes sum back len long less one two test versions =
+    let right = tested check bytes sum back one two ∙ test in
+    let is : stripped check bytes ≡ Ok (take (length bytes - 4) bytes) =
+      elim versions [
+        | inl it ↦ strip-right check bytes it.0 long right it.1 it.2
+        | inr nothing ↦ strip-any check bytes long right nothing
+      ] in
+    let size : len ≡ length (take (length bytes - 4) bytes) =
+      less ∙ sym (length-take_of_le (length bytes - 4) bytes omega) in
+    subst (λ r. Counted r (Ok len)) (sym is) (ap Ok size)

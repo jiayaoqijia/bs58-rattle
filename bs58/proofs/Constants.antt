@@ -1,0 +1,27 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The library's own alphabets are those of `specs/Base58.antt`.
+from RattleGenerated.Prelude use ThisTarget
+mod Constants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bs58.crate.contracts {𝓁} use
+    alphabet-impl-Alphabet-BITCOIN-value, alphabet-impl-Alphabet-DEFAULT-value, alphabet-impl-Alphabet-FLICKR-value,
+    alphabet-impl-Alphabet-MONERO-value, alphabet-impl-Alphabet-RIPPLE-value
+from Rattle.bs58.specs use bitcoin, flickr, monero, ripple
+from std.Path use refl, ◌≡◌
+
+pub bitcoin-value : alphabet-impl-Alphabet-BITCOIN-value.now ≡ bitcoin
+bitcoin-value = refl
+
+pub monero-value : alphabet-impl-Alphabet-MONERO-value.now ≡ monero
+monero-value = refl
+
+pub ripple-value : alphabet-impl-Alphabet-RIPPLE-value.now ≡ ripple
+ripple-value = refl
+
+pub flickr-value : alphabet-impl-Alphabet-FLICKR-value.now ≡ flickr
+flickr-value = refl
+
+pub default-value : alphabet-impl-Alphabet-DEFAULT-value.now ≡ bitcoin
+default-value = refl

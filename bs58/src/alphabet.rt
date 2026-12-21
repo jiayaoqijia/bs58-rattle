@@ -1,0 +1,116 @@
+// Copyright 2026 The bs58-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The 58 characters that stand for the digits.
+
+use std::fmt;
+use std::marker::Model;
+
+ghost { from native.List use get_or };
+
+/// 58 different ASCII characters, and the digit of each.
+///
+/// A contract sees the list of the characters.
+#[derive(Clone, Copy)]
+pub struct Alphabet {
+    pub(crate) encode: [u8; 58],
+    pub(crate) decode: [u8; 128],
+
+    ghost valid: { specs.fault [] encode ≡ None },
+    ghost table: { (c : ℕ) → c < 128 → get_or decode c 0 ≡ specs.code encode c },
+}
+
+impl Model for Alphabet {
+    ghost Value = { List ℕ };
+    ghost Alphabet = { λ encode decode. encode };
+}
+
+/// Why characters aren't an alphabet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Error {
+    /// A character stands at two places.
+    DuplicateCharacter { character: char, first: usize, second: usize },
+    /// A character isn't ASCII.
+    NonAsciiCharacter { index: usize },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Error::DuplicateCharacter { character, first, second } => write!(
+                f,
+                "alphabet contained a duplicate character `{}` at indexes {} and {}",
+                character, first, second
+            ),
+            Error::NonAsciiCharacter { index } => {
+                write!(f, "alphabet contained a non-ascii character at {}", index)
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl Alphabet {
+    /// Bitcoin's alphabet.
+    pub const BITCOIN: &'static Alphabet =
+        &Alphabet::known(b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz");
+
+    /// Monero's alphabet, which is Bitcoin's.
+    pub const MONERO: &'static Alphabet =
+        &Alphabet::known(b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz");
+
+    /// Ripple's alphabet.
+    pub const RIPPLE: &'static Alphabet =
+        &Alphabet::known(b"rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz");
+
+    /// Flickr's alphabet.
+    pub const FLICKR: &'static Alphabet =
+        &Alphabet::known(b"123456789abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ");
+
+    /// The alphabet of `encode` and `decode`, which is Bitcoin's.
+    pub const DEFAULT: &'static Alphabet =
+        &Alphabet::known(b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz");
+
+    /// The characters as an alphabet, if they are ASCII and all different.
+    pub const fn new(base: &[u8; 58]) -> Result<Alphabet, Error>
+        ensures { result ≡ specs.new_alphabet base.now }
+    {
+        let mut encode = [0x00; 58];
+        let mut decode = [0xFF; 128];
+        let mut i = 0;
+        while i < 58 {
+            let c = base[i];
+            if c >= 128 {
+                return Err(Error::NonAsciiCharacter { index: i });
+            }
+            let first = decode[c as usize];
+            if first != 0xFF {
+                return Err(Error::DuplicateCharacter { character: c as char, first: first as usize, second: i });
+            }
+            encode[i] = c;
+            decode[c as usize] = i as u8;
+            i += 1;
+        }
+        Ok(Alphabet { encode, decode })
+    }
+
+    /// The 58 characters, in the order of their digits. What this ensures is true of every alphabet.
+    #[inline]
+    pub const fn characters(&self) -> &[u8; 58]
+        ensures { (result.now ≡ self.now) × (length self.now ≡ 58) × (specs.new_alphabet self.now ≡ Ok self.now) }
+    {
+        &self.encode
+    }
+
+    /// The same for characters that are known to be an alphabet.
+    const fn known(base: &[u8; 58]) -> Alphabet
+        requires { specs.new_alphabet base.now ≡ Ok base.now }
+        ensures { result ≡ base.now }
+    {
+        match Alphabet::new(base) {
+            Ok(alphabet) => alphabet,
+            Err(_) => unreachable!(),
+        }
+    }
+}

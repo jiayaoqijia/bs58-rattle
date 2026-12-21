@@ -1,0 +1,51 @@
+// Copyright 2026 The bs58-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Base58 text, with the interface of the Rust crate `bs58`.
+//!
+//! `specs/Base58.antt` says what the text of some bytes is, and what a text decodes to or why it doesn't. The
+//! contracts say that each function here gives exactly that, and `specs/Lemmas.antt` has what follows for callers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod alphabet;
+pub mod decode;
+pub mod encode;
+mod digits;
+
+pub use alphabet::Alphabet;
+
+/// Whether a checksum goes behind the bytes, and which version goes in front of them or is expected there.
+#[derive(Clone, Copy)]
+pub enum Check {
+    /// No checksum.
+    Disabled,
+    /// Base58Check, as in Bitcoin.
+    Enabled(Option<u8>),
+    /// CB58, as in Avalanche.
+    CB58(Option<u8>),
+}
+
+/// How many bytes a checksum has.
+pub(crate) const CHECKSUM_LEN: usize = 4;
+
+/// Starts to encode bytes, with Bitcoin's alphabet.
+#[inline]
+pub fn encode<I: AsRef<[u8]> + Drop>(input: I) -> encode::EncodeBuilder<'static, I>
+    ensures {
+        (result.input ≡ input) × (result.alpha.now ≡ specs.bitcoin) × (result.check ≡ types.Disabled)
+    }
+{
+    encode::EncodeBuilder::new(input, Alphabet::DEFAULT)
+}
+
+/// Starts to decode a text, with Bitcoin's alphabet.
+#[inline]
+pub fn decode<I: AsRef<[u8]> + Drop>(input: I) -> decode::DecodeBuilder<'static, I>
+    ensures {
+        (result.input ≡ input) × (result.alpha.now ≡ specs.bitcoin) × (result.check ≡ types.Disabled)
+    }
+{
+    decode::DecodeBuilder::new(input, Alphabet::DEFAULT)
+}

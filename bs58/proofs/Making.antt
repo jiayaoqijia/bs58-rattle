@@ -1,0 +1,133 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The steps of `Alphabet::new`, and of putting characters for digits.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.bs58.specs use Below, code, fault, new_alphabet, place, symbol, symbols
+from Rattle.bs58.specs.Lemmas.Lists use at_is, map-append, put, still
+from Rattle.bs58.specs.Lemmas.Places use code-next, code_none, code_some
+from Rattle.bs58.types use alphabet-Error
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next, take_next, written_next
+from RattleGenerated.Prelude use Err, Ok
+from native.List use
+    drop, drop_of_length-le, get_elem?, get_or, get_or-replicate, length, length-map, length-set, length-take_of_le,
+    replicate, set, take, take_of_length-le
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Making : (base encode decode : List ℕ) (i : ℕ) → Type 0
+Making base encode decode i =
+    (i ≤ 58) × (length encode ≡ 58) × (length decode ≡ 128) × (take i encode ≡ take i base)
+      × ((c : ℕ) → c < 128 → get_or decode c 0 ≡ code (take i base) c)
+      × (fault [] base ≡ fault (take i base) (drop i base))
+
+pub making-none : (base encode decode : List ℕ) → encode ≡ replicate 58 0 → decode ≡ replicate 128 255
+    → length encode ≡ 58
+    → length decode ≡ 128
+    → Making base encode decode 0
+making-none base encode decode _ is one two =
+    (omega, one, two, refl, (λ c small. ap (λ xs. get_or xs c 0) is ∙ get_or-replicate 255 0 128 small), refl)
+
+fault-splits : (base : List ℕ) (i c : ℕ) → get_elem? base i ≡ some c
+    → fault [] base ≡ fault (take i base) (drop i base)
+    → fault [] base ≡ fault (take i base) (c ∷ drop (i + 1) base)
+fault-splits base i c at is = is ∙ ap (fault (take i base)) (drop_next base i at)
+
+size-of : (base : List ℕ) (i c : ℕ) → get_elem? base i ≡ some c → length (take i base) ≡ i
+size-of base i c at = length-take_of_le i base (omega only (at_bound base i at))
+
+pub not-ascii : (base encode decode : List ℕ) (i c : ℕ) → Making base encode decode i
+    → get_elem? base i ≡ some c
+    → 128 ≤ c
+    → Err (alphabet-Error.NonAsciiCharacter i) ≡ new_alphabet base
+not-ascii base encode decode i c made at high =
+    let is : fault [] base ≡ some (alphabet-Error.NonAsciiCharacter i) =
+      fault-splits base i c at made.5 ∙ grind only (high, size-of base i c at) in
+    grind only (is)
+
+pub twice : (base encode decode : List ℕ) (i c first : ℕ) → Making base encode decode i
+    → get_elem? base i ≡ some c
+    → c < 128
+    → get_elem? decode c ≡ some first
+    → first ≢ 255
+    → Err (alphabet-Error.DuplicateCharacter c first i) ≡ new_alphabet base
+twice base encode decode i c first made at low-c there known =
+    let before : place c (take i base) ≡ some first =
+      code_some (take i base) c first (sym (at_is decode c there) ∙ made.4 c low-c) known in
+    let is : fault [] base ≡ some (alphabet-Error.DuplicateCharacter c first i) =
+      fault-splits base i c at made.5 ∙ grind only (low-c, size-of base i c at, before) in
+    grind only (is)
+
+pub making-next : (base encode decode : List ℕ) (i c first i′ : ℕ) → Making base encode decode i
+    → i < 58
+    → get_elem? base i ≡ some c
+    → c < 128
+    → get_elem? decode c ≡ some first
+    → first ≡ 255
+    → i′ ≡ i + 1
+    → Making base (set encode i c) (set decode c i) i′
+making-next base encode decode i c first i′ made room at low-c there unknown next =
+    let new : place c (take i base) ≡ none =
+      code_none (take i base) c first (omega only (size-of base i c at, room))
+        (sym (at_is decode c there) ∙ made.4 c low-c) unknown in
+    let more : take (i + 1) base ≡ take i base ++ [ c ] = take_next base i at in
+    let goes : fault (take i base) (c ∷ drop (i + 1) base) ≡ fault (take i base ++ [ c ]) (drop (i + 1) base) =
+      grind only (low-c, new) in
+    rw next
+      ( omega only (room)
+      , length-set encode i c ∙ made.1
+      , length-set decode c i ∙ made.2
+      , written_next encode i c (omega only (room, made.1)) ∙ ap (λ xs. xs ++ [ c ]) made.3 ∙ sym more
+      , (λ d small.
+          code-next (take i base) c d i decode (size-of base i c at) new (omega only (low-c, made.2)) (made.4 d small)
+            ∙ ap (λ xs. code xs d) (sym more))
+      , fault-splits base i c at made.5 ∙ goes ∙ ap (λ xs. fault xs (drop (i + 1) base)) (sym more) )
+
+pub made-all : (base encode decode : List ℕ) (i : ℕ) → length base ≡ 58 → Making base encode decode i → 58 ≤ i
+    → (encode ≡ base) × (fault [] base ≡ none) × ((c : ℕ) → c < 128 → get_or decode c 0 ≡ code base c)
+made-all base encode decode i size made all =
+    let whole : take i base ≡ base = take_of_length-le base (omega only (size, all)) in
+    let same : encode ≡ base =
+      sym (take_of_length-le encode (omega only (made.1, all))) ∙ made.3 ∙ whole in
+    ( same
+    , made.5 ∙ ap (fault (take i base)) (drop_of_length-le base (omega only (size, all)))
+    , (λ c small. made.4 c small ∙ ap (λ xs. code xs c) whole) )
+
+-- ---- Characters for digits
+
+pub below-at : (b : ℕ) (xs : List ℕ) (i : ℕ) {v : ℕ} → Below b xs → get_elem? xs i ≡ some v → v < b
+below-at b [] i _ at = grind
+below-at b (x ∷ xs) zero all at = grind
+below-at b (x ∷ xs) (suc i) all at = below-at b xs i all.1 at
+
+pub symbol-size : (alphabet old : List ℕ) (i : ℕ) → i ≤ length old → length (symbols alphabet (take i old)) ≡ i
+symbol-size alphabet old i inside =
+    length-map (take i old) (symbol alphabet) ∙ length-take_of_le i old inside
+
+pub symbol-in : (alphabet old now : List ℕ) (i digit c i′ : ℕ) → i ≤ length old → length now ≡ length old
+    → now ≡ symbols alphabet (take i old) ++ drop i old
+    → get_elem? now i ≡ some digit
+    → get_elem? alphabet digit ≡ some c
+    → i′ ≡ i + 1
+    → (i′ ≤ length old) × (set now i c ≡ symbols alphabet (take i′ old) ++ drop i′ old)
+symbol-in alphabet old now i digit c i′ inside lengths is at there next =
+    let size = symbol-size alphabet old i inside in
+    let more : i < length old = omega only (at_bound now i at, lengths) in
+    let one : symbols alphabet (take (i + 1) old) ≡ symbols alphabet (take i old) ++ [ c ] =
+      ap (symbols alphabet) (take_next old i (still (symbols alphabet (take i old)) old now i size is at))
+        ∙ map-append (symbol alphabet) (take i old) [ digit ]
+        ∙ ap (λ k. symbols alphabet (take i old) ++ [ k ]) (at_is alphabet digit there) in
+    rw next
+      ( omega only (more)
+      , put (symbols alphabet (take i old)) old now i c size more is
+        ∙ ap (λ xs. xs ++ drop (i + 1) old) (sym one) )
+
+pub symbols-all : (alphabet old now : List ℕ) (i : ℕ) → length old ≤ i
+    → now ≡ symbols alphabet (take i old) ++ drop i old
+    → now ≡ symbols alphabet old
+symbols-all alphabet old now i all is =
+    is ∙ ap (λ xs. symbols alphabet (take i old) ++ xs) (drop_of_length-le old all) ∙ append-nil _
+      ∙ ap (symbols alphabet) (take_of_length-le old all)

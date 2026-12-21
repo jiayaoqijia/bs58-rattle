@@ -1,0 +1,181 @@
+-- Copyright 2026 The bs58-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a caller can use of the definitions: the contracts say that the functions give what these describe.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bs58.specs.Base58 use
+    IsAlphabet, bitcoin, checked, checksum, decode, encode, fault, first_bad, flickr, monero, new_alphabet, read,
+    recode, ripple, symbols, then_unchecked, unchecked, value, values, version, versioned
+from Rattle.bs58.specs.Internal use Below
+from Rattle.bs58.specs.Lemmas.Alphabets use Different, different-valid, new-valid, valid-different
+from Rattle.bs58.specs.Lemmas.Checks use unchecked-checked
+from Rattle.bs58.specs.Lemmas.Digits use below-append
+from Rattle.bs58.specs.Lemmas.Places use apart, some-or-none
+from Rattle.bs58.specs.Lemmas.Whole use
+    recode-below, recode-recode, symbols-good, symbols-values, values-below, values-symbols
+from Rattle.bs58.types use CB58, Check, Disabled, Enabled, alphabet-Error, decode-Error
+from Rattle.sha256.specs use sha256
+from Rattle.sha256.specs.Fips use bytes_of, digest
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use drop, length, replicate, take
+from native.Nat use mod-lt
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Alphabets
+
+-- `Alphabet::new` accepts exactly the 58 different ASCII characters.
+pub alphabet-accepts : (characters : List ℕ) → Different characters → new_alphabet characters ≡ Ok characters
+alphabet-accepts characters all = new-valid characters (different-valid characters all)
+
+pub alphabet-accepted : (characters : List ℕ) → new_alphabet characters ≡ Ok characters → Different characters
+alphabet-accepted characters is = valid-different characters (valid-of characters is)
+  where
+    fault-or : (r : Option alphabet-Error) → (r ≡ none) ⊎ ((error : alphabet-Error) × (r ≡ some error))
+    fault-or none = inl refl
+    fault-or (some error) = inr (error, refl)
+    valid-of : (characters : List ℕ) → new_alphabet characters ≡ Ok characters → fault [] characters ≡ none
+    valid-of characters is =
+        elim (fault-or (fault [] characters)) [
+          | inl good ↦ good
+          | inr bad ↦ absurd (grind only (bad.1, is))
+        ]
+
+pub bitcoin-is : IsAlphabet bitcoin
+bitcoin-is = (refl, refl)
+
+pub monero-is : IsAlphabet monero
+monero-is = (refl, refl)
+
+pub ripple-is : IsAlphabet ripple
+ripple-is = (refl, refl)
+
+pub flickr-is : IsAlphabet flickr
+flickr-is = (refl, refl)
+
+-- ---- There and back
+
+pub decode-encode : (alphabet bytes : List ℕ) → IsAlphabet alphabet → Below 256 bytes
+    → decode alphabet (encode alphabet bytes) ≡ bytes
+decode-encode alphabet bytes is all =
+    ap (recode 58 256)
+      (values-symbols alphabet (recode 256 58 bytes) is.0 is.1 (recode-below 256 58 bytes omega))
+      ∙ recode-recode 256 58 bytes omega omega all
+
+-- Every text that was encoded is decoded to its bytes.
+pub read-encode : (alphabet bytes : List ℕ) → IsAlphabet alphabet → Below 256 bytes
+    → read alphabet (encode alphabet bytes) ≡ Ok bytes
+read-encode alphabet bytes is all =
+    let good : first_bad alphabet 0 (encode alphabet bytes) ≡ none =
+      symbols-good alphabet (recode 256 58 bytes) 0 is.0 is.1 (recode-below 256 58 bytes omega) in
+    let whole : read alphabet (encode alphabet bytes) ≡ Ok (decode alphabet (encode alphabet bytes)) =
+      grind only (good) in
+    whole ∙ ap Ok (decode-encode alphabet bytes is all)
+
+-- Every text that is decoded is the text of its bytes, so no two texts have the same bytes.
+pub encode-read : (alphabet text bytes : List ℕ) → IsAlphabet alphabet → read alphabet text ≡ Ok bytes
+    → encode alphabet bytes ≡ text
+encode-read alphabet text bytes is read-is =
+    elim (some-or-none (first_bad alphabet 0 text)) [
+      | inl it ↦ absurd (grind only (it.1, read-is))
+      | inr good ↦
+        let same : decode alphabet text ≡ bytes = grind only (good, read-is) in
+        ap (encode alphabet) (sym same)
+          ∙ ap (symbols alphabet) (recode-recode 58 256 (values alphabet text) omega omega
+            (values-below alphabet text is.0))
+          ∙ symbols-values alphabet text 0 good
+    ]
+
+-- No two lists of bytes have the same text.
+pub encode-once : (alphabet xs ys : List ℕ) → IsAlphabet alphabet → Below 256 xs → Below 256 ys
+    → encode alphabet xs ≡ encode alphabet ys
+    → xs ≡ ys
+encode-once alphabet xs ys is all-x all-y same =
+    sym (decode-encode alphabet xs is all-x) ∙ ap (decode alphabet) same ∙ decode-encode alphabet ys is all-y
+
+-- ---- With a checksum
+
+bytes_of-below : (words : List ℕ) → Below 256 (bytes_of words)
+unfolding bytes_of
+bytes_of-below [] = tt
+bytes_of-below (w ∷ words) =
+    ( mod-lt (w / 2 ^ 24) omega
+    , (mod-lt (w / 2 ^ 16) omega, (mod-lt (w / 2 ^ 8) omega, (mod-lt w omega, bytes_of-below words))) )
+
+pub sha256-below : (message : List ℕ) → Below 256 (sha256 message)
+unfolding digest
+sha256-below message = bytes_of-below _
+
+below-take : (b n : ℕ) (xs : List ℕ) → Below b xs → Below b (take n xs)
+below-take b zero xs _ = tt
+below-take b (suc n) [] _ = tt
+below-take b (suc n) (x ∷ xs) all = (all.0, below-take b n xs all.1)
+
+below-drop : (b n : ℕ) (xs : List ℕ) → Below b xs → Below b (drop n xs)
+below-drop b zero xs all = all
+below-drop b (suc n) [] _ = tt
+below-drop b (suc n) (x ∷ xs) all = below-drop b n xs all.1
+
+checksum-below : (check : Check) (bytes : List ℕ) → Below 256 (checksum check bytes)
+checksum-below Disabled bytes = tt
+checksum-below (Enabled _) bytes = below-take 256 4 (sha256 (sha256 bytes)) (sha256-below (sha256 bytes))
+checksum-below (CB58 _) bytes = below-drop 256 28 (sha256 bytes) (sha256-below bytes)
+
+versioned-below : (v : Option ℕ) (bytes : List ℕ) → ((number : ℕ) → v ≡ some number → number < 256)
+    → Below 256 bytes
+    → Below 256 (versioned v bytes)
+versioned-below none bytes _ all = all
+versioned-below (some number) bytes small all = (small number refl, all)
+
+-- What was encoded with a check is decoded with it: the version, if there is one, and the bytes.
+pub read-checked : (alphabet bytes : List ℕ) (check : Check) → IsAlphabet alphabet → Below 256 bytes
+    → ((number : ℕ) → version check ≡ some number → number < 256)
+    → then_unchecked check (read alphabet (encode alphabet (checked check bytes)))
+      ≡ Ok (versioned (version check) bytes)
+read-checked alphabet bytes check is all small =
+    let inner = versioned (version check) bytes in
+    let whole : Below 256 (checked check bytes) =
+      below-append 256 inner (checksum check inner) (versioned-below (version check) bytes small all)
+        (checksum-below check inner) in
+    ap (then_unchecked check) (read-encode alphabet (checked check bytes) is whole) ∙ unchecked-checked check bytes
+
+-- What the builders promise if there is no check.
+pub encode-plain : (alphabet bytes : List ℕ) (check : Check) → check ≡ Disabled
+    → encode alphabet (checked check bytes) ≡ encode alphabet bytes
+encode-plain alphabet bytes check is =
+    ap (λ c. encode alphabet (checked c bytes)) is ∙ ap (encode alphabet) (append-nil bytes)
+
+pub read-plain : (alphabet text : List ℕ) (check : Check) → check ≡ Disabled
+    → then_unchecked check (read alphabet text) ≡ read alphabet text
+read-plain alphabet text check is = ap (λ c. then_unchecked c (read alphabet text)) is ∙ keeps (read alphabet text)
+  where
+    keeps : (result : Result (List ℕ) decode-Error) → then_unchecked Disabled result ≡ result
+    keeps (Ok bytes) = refl
+    keeps (Err error) = refl
+
+-- ---- Known texts, which the prover works out
+
+-- Two examples of the Internet-Draft draft-msporny-base58-03.
+hello-world : encode bitcoin [ 72, 101, 108, 108, 111, 32, 87, 111, 114, 108, 100, 33 ]
+    ≡ [ 50, 78, 69, 112, 111, 55, 84, 90, 82, 82, 114, 76, 90, 83, 105, 50, 85 ]
+unfolding replicate
+hello-world = refl
+
+two-zeros : encode bitcoin [ 0, 0, 40, 127, 180, 205 ] ≡ [ 49, 49, 50, 51, 51, 81, 67, 52 ]
+unfolding replicate
+two-zeros = refl
+
+nothing : encode bitcoin [] ≡ []
+unfolding replicate
+nothing = refl
+
+two-zeros-back : read bitcoin [ 49, 49, 50, 51, 51, 81, 67, 52 ] ≡ Ok [ 0, 0, 40, 127, 180, 205 ]
+unfolding replicate
+two-zeros-back = refl
+
+-- `0`, `O`, `I` and `l` aren't in Bitcoin's alphabet.
+no-zero : read bitcoin [ 49, 48 ] ≡ Err (decode-Error.InvalidCharacter 48 1)
+no-zero = refl
